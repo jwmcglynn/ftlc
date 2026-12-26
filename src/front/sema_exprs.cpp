@@ -1954,7 +1954,7 @@ Type* Parser::const_ptr_of(Type* base, bool pointee) {
     if (!t) {
         t = arena().make<Type>();
         *t = *ptr(base);
-        t->ptr_cache = nullptr;
+        t->ptr_cache = t->unq = t->quals = nullptr;
         if (pointee) t->pcv |= Type::cv_const;
         else t->const_pointee = true;
     }

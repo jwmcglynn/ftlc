@@ -1896,7 +1896,9 @@ Expr* Parser::vector_method(Expr* v, StringView name, Vec<Expr*>& args, SrcLoc l
     if (cxx() && fn_ && !unevaluated() && v->is_lvalue() && writes_in(v) && name != "emplace_back") {
         Var* p = new_temp(obj_const(v) ? pointee_const_ptr(v->ty) : ptr(v->ty), loc);
         Expr* pre = assign(var_ref(p, loc), addr_of(v));
-        return comma(pre, vector_method(un(ExprKind::Deref, v->ty, var_ref(p, loc)), name, args, loc));
+        Expr* r = vector_method(un(ExprKind::Deref, v->ty, var_ref(p, loc)), name, args, loc);
+        bool element = (name == "front" || name == "back" || name == "at") && lvalue_like(r);
+        return element ? lvalue_comma(comma(pre, r)) : comma(pre, r);
     }
     if (!emplacing_) check_const_modifier(v, name, loc);
     if (name == "at") ++not_noexcept_;
@@ -1919,7 +1921,7 @@ Expr* Parser::vector_method(Expr* v, StringView name, Vec<Expr*>& args, SrcLoc l
             Override emplacing(emplacing_, true);
             r = vector_method(deref(var_ref(pv, loc), loc), name, args, loc);
         }
-        return comma(comma(set, cast(r, void_type)), last_elem(pv));
+        return lvalue_comma(comma(comma(set, cast(r, void_type)), last_elem(pv)));
     }
     if (name == "size") return un(ExprKind::Cast, ulong_type, vec_size(v));
     if (name == "empty") return bin(ExprKind::Eq, cmp_type(), vec_size(v), int_lit(0, ulong_type));

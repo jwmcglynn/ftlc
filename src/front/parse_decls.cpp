@@ -129,6 +129,7 @@ bool Parser::member_hides_outer_name(const Entry* e, u32 sym) const {
     if (!e || !cxx() || !cur_class_ || !cur_class_->is_struct()) return false;
     if (e->rt) return class_member_named(cur_class_, sym);
     if ((e->kind != EntryKind::Type && e->kind != EntryKind::Template) || e->depth != 0) return false;
+    if (const_cast<Parser*>(this)->has_member_template_named(cur_class_, sym)) return true;
     auto object_named = [&](auto& self, const Type* c) -> bool {
         if (!c || !c->is_struct()) return false;
         for (auto& [n, v] : c->sd->statics)
@@ -5884,7 +5885,7 @@ void Parser::top_level() {
             bool header = tu_main_lines_ && !in_runtime() && (!in_tu_main(peek().loc()) || in_group_header(peek().loc()));
             u32 found = 0;
             for (u32 k = 1; k < nss_.size() && !found; ++k)
-                if (nss_[k].sym == 0 && nss_[k].parent == cur_ns_ && (cur_ns_ || nss_[k].header == header)) found = k;
+                if (nss_[k].sym == 0 && nss_[k].parent == cur_ns_ && nss_[k].header == header) found = k;
             if (!found) {
                 nss_.push_back({0, cur_ns_, true, false, {}, {}, toks_[pos_ - 1].loc()});
                 found = u32(nss_.size() - 1);

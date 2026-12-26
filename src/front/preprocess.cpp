@@ -627,7 +627,7 @@ const HeaderInt* find_header_int(StringView name) {
         {"INADDR_BROADCAST", 0xffffffffu, 'u'}, {"INADDR_NONE", 0xffffffffu, 'u'}, {"POLLNVAL", 32},
         {"POSIX_SPAWN_RESETIDS", 1}, {"POSIX_SPAWN_SETPGROUP", 2}, {"POSIX_SPAWN_SETSIGDEF", 4},
         {"POSIX_SPAWN_SETSIGMASK", 8}, {"POSIX_SPAWN_SETSID", 128}, {"RUSAGE_SELF", 0}, {"_SC_ARG_MAX", 0},
-        {"_SC_CLK_TCK", 2}, {"_SC_OPEN_MAX", 4}, {"_SC_PAGESIZE", 30}, {"_SC_PAGE_SIZE", 30},
+        {"_SC_CLK_TCK", 2}, {"_SC_OPEN_MAX", 4}, {"_SC_THREAD_STACK_MIN", 75}, {"_SC_PAGESIZE", 30}, {"_SC_PAGE_SIZE", 30},
         {"_SC_NPROCESSORS_CONF", 83}, {"_SC_NPROCESSORS_ONLN", 84}, {"_SC_PHYS_PAGES", 85}, {"_SC_AVPHYS_PAGES", 86},
         {"_SC_MINSIGSTKSZ", 249}, {"_SC_SIGSTKSZ", 250},
         {"RUSAGE_CHILDREN", -1}, {"F_SETOWN", 8}, {"F_GETOWN", 9}, {"FIOASYNC", 0x5452}, {"SCM_RIGHTS", 1},
@@ -2568,7 +2568,8 @@ struct Preprocessor {
             ++i;
             Macro m;
             bool kw_param = false;
-            if (in[i].kind == Tok::LParen && in[i].col == name_col + spelled_size(in[i - 1]) && !at_line_end()) {
+            if (in[i].kind == Tok::LParen && in[i].line == in[i - 1].line && in[i].col == name_col + spelled_size(in[i - 1])
+                && !at_line_end()) {
                 m.function_like = true;
                 ++i;
                 auto missing = [&] { fatal(in[at_line_end() ? i - 1 : i].loc(), "missing ')' in macro parameter list"); };

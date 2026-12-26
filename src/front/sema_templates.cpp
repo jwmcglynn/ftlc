@@ -1142,6 +1142,7 @@ void Parser::member_template(Type* cls, TemplateDef* pre) {
             const Token& o = toks_[k + 1];
             StringView on = o.kind == Tok::Ident ? interner().name(o.sym) : "";
             bool conversion = (o.kind == Tok::Ident && on != "new" && on != "delete" && on != "co_await")
+                || o.kind == Tok::ColonColon
                 || (o.kind != Tok::Ident && o.kind != Tok::StrLit && !(o.kind >= Tok::LParen && o.kind <= Tok::Ellipsis));
             td->name = conversion ? interner().intern("operator ") : operator_name_at(k);
             if (friend_decl) add_friend(cls->sd, td->name);
@@ -2462,6 +2463,7 @@ void Parser::template_decl(TemplateDef* pre) {
                 break;
             }
             if ((o.kind == Tok::Ident && on != "new" && on != "delete" && on != "co_await")
+                || o.kind == Tok::ColonColon
                 || (owner &&
                     (is_type_start(k + 1 - pos_) || o.kind == Tok::KwBool))) {
                 name = interner().intern("operator ");
