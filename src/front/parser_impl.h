@@ -967,7 +967,7 @@ class Parser {
     TemplateDef* named_template(StringView name);
     Func* instantiate_func(TemplateDef* td, const Vec<TArg>& args);
     void skip_template_arg(const TemplateDef* td);
-    bool direct_init_parens(usize k);
+    bool direct_init_parens(usize k, const TemplateDef* td);
     bool lt_compares(usize k, const TemplateDef* td);
     bool attach_out_of_line(Func* f);
     bool attach_nested_out_of_line(Func* f, Type* inst, const Vec<u32>& path);

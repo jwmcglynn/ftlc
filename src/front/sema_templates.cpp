@@ -791,7 +791,7 @@ bool Parser::var_template_decl(TemplateDef* td) {
             continue;
         }
         if (tk == Tok::LParen && ang == 0 && !paren_decl && j > start + 1 && toks_[j - 1].kind == Tok::Ident
-            && toks_[j - 2].kind != Tok::ColonColon && direct_init_parens(j)) {
+            && toks_[j - 2].kind != Tok::ColonColon && direct_init_parens(j, td)) {
             td->is_var = true;
             td->name = toks_[j - 1].sym;
             return var_template_body(td, j);
@@ -1825,7 +1825,7 @@ usize Parser::append_abbreviated(TemplateDef* td) {
     return ab->params.size();
 }
 
-bool Parser::direct_init_parens(usize k) {
+bool Parser::direct_init_parens(usize k, const TemplateDef* td) {
     usize e = closer(k);
     if (toks_[e].kind != Tok::RParen || toks_[e + 1].kind != Tok::Semi) return false;
     for (usize j = k + 1; j < e; ++j) {
@@ -1837,6 +1837,8 @@ bool Parser::direct_init_parens(usize k) {
     Tok t = toks_[f].kind;
     if (t == Tok::IntLit || t == Tok::FloatLit || t == Tok::CharLit || t == Tok::StrLit) return true;
     if (t != Tok::Ident || toks_[f + 1].kind == Tok::ColonColon) return false;
+    for (const TParamDef& p : td->params)
+        if (p.sym == toks_[f].sym) return !p.is_type && !p.is_template;
     const Entry* en = lookup(toks_[f].sym);
     return en && (en->kind == EntryKind::Var || en->kind == EntryKind::EnumConst);
 }
