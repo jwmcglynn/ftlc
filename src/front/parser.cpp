@@ -1402,13 +1402,18 @@ void Parser::end_translation_unit() {
             if (k->is_ctor) any = true, used |= k->body || k->referenced || k->queued;
         return !any || used;
     };
+    auto templated = [](const Type* c) {
+        while (c && !c->sd->tmpl) c = c->sd->outer;
+        return c != nullptr;
+    };
     drain_lazy();
     unit_weak_end();
     for (usize i = unit_member_defs_ ? 0 : poly_unit_start_; i < poly_classes_.size(); ++i)
         for (Func* m : poly_classes_[i]->sd->methods) {
             const TemplateDef* td = poly_classes_[i]->sd->tmpl;
             if (!m->is_virtual || m->body) continue;
-            if (i >= poly_unit_start_ && m->lazy && (td ? constructed(poly_classes_[i]) : !m->runtime && in_tu_main(m->loc)))
+            if (i >= poly_unit_start_ && m->lazy && (templated(poly_classes_[i]) ? constructed(poly_classes_[i])
+                                                                              : !m->runtime && in_tu_main(m->loc)))
                 lazy_queue_.push_back(m);
             else if (td && !m->lazy && !m->queued && any_of(td->members, [&](const TemplateDef* d) {
                          return d->name == m->method && d->pos >= tu_start_;
