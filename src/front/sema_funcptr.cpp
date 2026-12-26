@@ -95,8 +95,10 @@ String Parser::wrap_key(Type* fty) {
 i64 Parser::func_id(Func* f, Type* sig) {
     f = same_entity(f);
     Func* view = f;
+    if (!unevaluated()) f->addr_evaluated = true;
     if (!c_view_first_.empty())
         if (auto it = c_view_first_.find(f); it != c_view_first_.end()) f = it->second;
+    if (!unevaluated()) f->addr_evaluated = true;
     i64& id = func_ids_[f];
     if (!id) {
         id = first_func_id + i64(func_by_id_.size());
@@ -1965,7 +1967,8 @@ bool Parser::build_fn_dispatchers() {
                 continue;
             }
             Vec<Expr*> a = make_args();
-            finish(call_func(f, std::move(a), loc), func_ids_[f]);
+            bool other_view = !merged.empty() && vt_key(visible_func_type(f)) != sk;
+            finish(other_view ? fitted(f, std::move(a)) : call_func(f, std::move(a), loc), func_ids_[f]);
         }
         if (info.wrapper) {
             for (Type* c : cls) {

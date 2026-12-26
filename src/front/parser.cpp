@@ -566,10 +566,11 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
     bool alias_mark = false;
     Token packed_mark{};
     packed_mark.sym = 0;
+    static const u32 sym_tu_end = interner().intern("__ftl_tu_end");
     Vec<u8> special;
     for (u32 sym :
          {sym_attr, sym_attr2, sym_alignas, sym_alignas2, sym_asm, sym_asm2, sym_asm3, sym_restrict, sym_restrict2,
-          sym_restrict3, sym_ext}) {
+          sym_restrict3, sym_ext, sym_tu_end}) {
         if (sym >= special.size()) special.resize(sym + 1, 0);
         special[sym] = 1;
     }
@@ -749,7 +750,6 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
     };
     usize region_next = 0, region_filed = SIZE_MAX;
     LexResult::AttrRec region{};
-    static const u32 sym_tu_end = interner().intern("__ftl_tu_end");
     auto enter_regions = [&](usize i) {
         if ((region.fn || region.isa) && t[i].kind == Tok::Ident && t[i].sym == sym_tu_end)
             region = {};
@@ -788,6 +788,9 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
         kept.clear();
         return more;
     };
+    const Vec<u8>* langs = parse_setup.unit_langs;
+    usize unit = 0;
+    if (langs && !langs->empty()) cxx = (*langs)[0];
     for (usize i = from; i < t.size();) {
         usize stop = t.size();
         if (!lx.pragma_targets.empty()) [[unlikely]] {
@@ -810,6 +813,11 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
             w += i - s;
             if (i >= n) break;
             if (i == stop) continue;
+        }
+        if (langs && t[i].kind == Tok::Ident && t[i].sym == sym_tu_end) {
+            if (unit + 1 < langs->size()) cxx = (*langs)[++unit];
+            t[w++] = t[i++];
+            continue;
         }
         if ((!align_mark.empty() || packed_mark.sym)
             && (t[i].kind == Tok::LBrace || t[i].kind == Tok::Semi || (alias_mark && t[i].kind == Tok::Assign))) {
@@ -1415,7 +1423,7 @@ void Parser::end_translation_unit() {
             if (Func* d = full_dtor(static_objs_[statics_unit_start_].obj->ty->elem())) use(d);
         more = lazy_queue_.size() > queued;
         for (usize k = fid_unit_start_; k < func_by_id_.size(); ++k)
-            if (Func* f = func_by_id_[k]; !f->body && !f->queued && f->lazy && !f->runtime)
+            if (Func* f = func_by_id_[k]; f->addr_evaluated && !f->body && !f->queued && f->lazy && !f->runtime)
                 f->queued = more = true, lazy_queue_.push_back(f);
         if (more) drain_lazy();
     }
