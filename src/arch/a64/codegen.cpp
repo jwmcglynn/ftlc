@@ -2459,6 +2459,29 @@ bool emit_handwritten(Function* f, const Module& m, FuncCode& out) {
             a.ins(w);
         return true;
     }
+    if (n == "__ftl_fnptr_raw_wide") {
+        for (u32 w : {0xf140401fu, 0x54000323u, 0xa9bf7bfdu, 0x910003fdu, 0xd10103ffu, 0xaa0003f0u,
+                      0xa941aba9u, 0xa9002be9u, 0xa942aba9u, 0xa9012be9u, 0xa943aba9u, 0xa9022be9u,
+                      0xf94027a9u, 0xf9001be9u, 0xaa0103e0u, 0xaa0203e1u, 0xaa0303e2u, 0xaa0403e3u,
+                      0xaa0503e4u, 0xaa0603e5u, 0xaa0703e6u, 0xf9400ba7u, 0xd63f0200u, 0x910003bfu,
+                      0xa8c17bfdu, 0xd65f03c0u, 0xd2800000u, 0x2f00e400u, 0xd65f03c0u})
+            a.ins(w);
+        return true;
+    }
+    if (n == "__ftl_dl_call" && target_has_dlopen) {
+        a.ins(br(4));
+        return true;
+    }
+    if (n == "__ftl_dl_entry" && target_has_dlopen) {
+        a.ins(0x10000040u);
+        a.ins(ret());
+        a.ins(ldstp(false, false, 3, FP, LR, SP, -16));
+        a.ins(mov_sp(FP, SP));
+        if (Function* g = find_function(m, "__ftl_dl_thread_main")) emit_call(out, g);
+        a.ins(ldstp(true, false, 1, FP, LR, SP, 16));
+        a.ins(ret());
+        return true;
+    }
     if (!target_os_macos && (n == "__ftl_clone" || n == "__ftl_spawn_clone")) {
         a.ins(mov_reg(1, T0, 5));
         a.ins(mov_reg(1, T1, 3));
@@ -2519,7 +2542,7 @@ void Executable::begin(IR::Module& m) {
     s_->tcb = add_tcb_global(m);
     if constexpr (target_os_macos) {
         for (u32 k = 0; k < 3; ++k) a.ins(mov_reg(1, 19 + k, k));
-    } else {
+    } else if (!dynamic_loading) {
         mov_addr(a, s_->entry.data, T0, s_->tcb, false, false);
         a.ins(msr_tpidr(T0));
     }

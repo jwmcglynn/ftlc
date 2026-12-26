@@ -136,7 +136,13 @@ struct SymbolData {
 
 namespace {
 
+#if defined(FTL_ARCH_A64)
+constexpr char elf_loader[] = "/lib/ld-linux-aarch64.so.1";
+constexpr u64 elf_abs64_reloc = 257;
+#else
 constexpr char elf_loader[] = "/lib64/ld-linux-x86-64.so.2";
+constexpr u64 elf_abs64_reloc = 1;
+#endif
 constexpr char elf_names[] = "\0libc.so.6\0libdl.so.2\0libpthread.so.0\0dlsym";
 constexpr usize dynamic_entries = 13;
 
@@ -169,8 +175,7 @@ void fill_dynamic(
     u64 slot = 0;
     for (usize i = 0; i < m.globals.size(); ++i)
         if (glob_live[i] && m.globals[i].name == "__ftl_dl_dlsym") slot = glob_addr[i];
-    constexpr u64 r_x86_64_64 = 1;
-    if (slot) put(d.relocs, slot, u64{1} << 32 | r_x86_64_64, u64{0});
+    if (slot) put(d.relocs, slot, u64{1} << 32 | elf_abs64_reloc, u64{0});
     enum : u64 { Needed = 1, Strtab = 5, Symtab = 6, Rela = 7, RelaSz = 8, RelaEnt = 9, StrSz = 10, SymEnt = 11, Debug = 21, BindNow = 24 };
     put(d.table, u64{Needed}, u64{1}, u64{Needed}, u64{11}, u64{Needed}, u64{22}, u64{Strtab}, d.addr + d.names, u64{Symtab}, d.addr + d.symbols,
         u64{Rela}, d.addr + d.relocs, u64{RelaSz}, u64{slot ? 24u : 0u}, u64{RelaEnt}, u64{24}, u64{StrSz},
@@ -346,7 +351,8 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
             case RelocKind::A64MovAbs32:
             case RelocKind::A64MovTpOff32: {
                 u64 addr = (r.is_string ? str_addr[r.index] : glob_addr[r.index]) + u64(r.addend);
-                u32 v = r.kind == RelocKind::A64MovTpOff32 ? u32(addr - tcb_addr) : u32(addr);
+                u64 tp = dynamic_loading ? tls_start - ((16 + tls_align - 1) & ~(tls_align - 1)) : tcb_addr;
+                u32 v = r.kind == RelocKind::A64MovTpOff32 ? u32(addr - tp) : u32(addr);
                 if (r.kind == RelocKind::A64MovAbs32 && addr > 0xffffffff) fatal("data segment too large for absolute addressing");
                 patch_or(r.at, (v & 0xFFFF) << 5);
                 patch_or(r.at + 4, (v >> 16) << 5);

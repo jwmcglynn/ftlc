@@ -177,7 +177,7 @@ int __ftl_gettid(void) {
   return __ftl_tid;
 }
 int __ftl_live_threads = 1;
-#if defined(__x86_64__) && !defined(__ftl_host_os__)
+#if (defined(__x86_64__) || defined(__aarch64__)) && !defined(__ftl_host_os__)
 long __ftl_dl_dlsym;
 __attribute__((noinline)) long __ftl_dl_call(long a, long b, long c, long d, long fn) {
   return __builtin_syscall(__FTL_NR_getpid, a, b, c, d, fn);
@@ -304,7 +304,7 @@ void __ftl_thread_exit(void* r) {
   __ftl_spare_put_all_at_exit();
   for (int k = 0; k < 2; k++)
     if (__ftl_big_cache[k]) __builtin_syscall(__FTL_NR_munmap, (long)(__ftl_big_cache[k] - 16), __ftl_big_size(__ftl_big_cache[k]) + 16);
-#if defined(__x86_64__) && !defined(__ftl_host_os__)
+#if (defined(__x86_64__) || defined(__aarch64__)) && !defined(__ftl_host_os__)
   if (__builtin_ftl_dlopen()) longjmp(((struct __ftl_dl_thread*)t)->env, 1);
 #endif
   for (;;) __builtin_syscall(__FTL_NR_exit, 0);
@@ -327,7 +327,7 @@ static struct __ftl_thread* __ftl_stack_cache;
 static long __ftl_stack_cache_bytes;
 static int __ftl_stack_cache_n;
 static void __ftl_stack_release(struct __ftl_thread* t) {
-#if defined(__x86_64__) && !defined(__ftl_host_os__)
+#if (defined(__x86_64__) || defined(__aarch64__)) && !defined(__ftl_host_os__)
   if (__builtin_ftl_dlopen()) {
     __FTL_DL("pthread_join", ((struct __ftl_dl_thread*)t)->handle, 0, 0, 0);
     __builtin_syscall(__FTL_NR_munmap, (long)t, 4096);
@@ -382,7 +382,7 @@ struct __ftl_thread* __ftl_thread_create(void* (*fn)(void*), void* arg, long sta
   if (!__ftl_threaded) __FTL_OSB(1), __ftl_sin_share();
   __ftl_threaded = 1;
   if (!stack) stack = __ftl_thread_stack;
-#if defined(__x86_64__) && !defined(__ftl_host_os__)
+#if (defined(__x86_64__) || defined(__aarch64__)) && !defined(__ftl_host_os__)
   if (__builtin_ftl_dlopen()) return __ftl_dl_thread_create(fn, arg, stack, out);
 #endif
   long align = __ftl_tls_info[3];
