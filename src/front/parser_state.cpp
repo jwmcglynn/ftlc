@@ -1021,7 +1021,7 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
         fatal(loc, "redefinition of '{}'", interner().name(sym));
     if (member_shadow) member_shadows_.push_back({sym, p});
     if (view_filter_ && kind == EntryKind::Type && depth() == 0 && class_body_depth_ == 0 && !in_runtime() && cxx()
-        && static_cast<Type*>(p)->is_class())
+        && (static_cast<Type*>(p)->is_class() || tu_view_decls_.contains(p)))
         tu_view_decls_[p].push_back({static_cast<u32>(tu_count_), read_of_line(loc.line ? loc.line : peek().loc().line)});
     if (tu_main_lines_ && depth() == 0 && class_body_depth_ == 0) {
         SrcLoc at = loc.line ? loc : peek().loc();

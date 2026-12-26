@@ -638,9 +638,13 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
         Func* other_linkage = nullptr;
         for (Func **at = nullptr, *f = head; f; at = &f->next_overload, f = f->next_overload)
             if (!cxx() || (same_redecl_signature(f) && !cv_differs(f))) {
-                // A static function of another file is not this one, even when both come from one header.
+                // A static function of another file is not this one, even when both come from one header. A C function
+                // whose result is an enumeration that each file defines for itself is one function with two types.
                 if (cxx() && depth() == 0 && e->ns == cur_ns_ && !in_runtime() && !f->runtime
-                    && decl_internal_ != bool(f->attrs & FnAttr::Internal) && !fn_seen_here(f, name, loc)) {
+                    && (decl_internal_ != bool(f->attrs & FnAttr::Internal)
+                        || (f->extern_c && user_extern_c_ && f->ty->base->is_enum && ty->base->is_enum
+                            && f->ty->base != ty->base && f->ty->base->size == ty->base->size))
+                    && !fn_seen_here(f, name, loc)) {
                     other_linkage = f;
                     continue;
                 }
