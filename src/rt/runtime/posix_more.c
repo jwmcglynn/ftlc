@@ -1097,3 +1097,55 @@ void __ftl_progname_init(void) {
   char* s = strrchr(program_invocation_name, '/');
   program_invocation_short_name = s ? s + 1 : program_invocation_name;
 }
+
+#if !defined(__APPLE__) && !defined(__ftl_host_os__)
+// The name of the user that logged in, which the kernel records per process, looked up in /etc/passwd.
+int getlogin_r(char* buf, unsigned long len) {
+  char id[16], line[1024];
+  int fd = open("/proc/self/loginuid", 0);
+  long n = fd < 0 ? -1 : read(fd, id, sizeof id - 1);
+  if (fd >= 0) close(fd);
+  if (n <= 0) return 6;
+  id[n] = 0;
+  unsigned long uid = strtoul(id, 0, 10);
+  FILE* f = uid == 0xffffffffUL ? 0 : fopen("/etc/passwd", "re");
+  if (!f) return 6;
+  int r = 6;
+  while (r == 6 && fgets(line, sizeof line, f)) {
+    char* name_end = strchr(line, ':');
+    char* uid_at = name_end ? strchr(name_end + 1, ':') : 0;
+    if (!uid_at || strtoul(uid_at + 1, 0, 10) != uid) continue;
+    *name_end = 0;
+    unsigned long need = (unsigned long)(name_end - line) + 1;
+    r = need > len ? 34 : 0;
+    if (!r) memcpy(buf, line, need);
+  }
+  fclose(f);
+  return r;
+}
+#endif
+
+// Stack capture (<unwind.h>). FTLC writes no unwind tables, so a walk knows one frame, the caller of _Unwind_Backtrace,
+// and then reports the end of the stack, as other unwinders do at a function without tables.
+typedef enum {
+  _URC_NO_REASON = 0,
+  _URC_FOREIGN_EXCEPTION_CAUGHT = 1,
+  _URC_FATAL_PHASE2_ERROR = 2,
+  _URC_FATAL_PHASE1_ERROR = 3,
+  _URC_NORMAL_STOP = 4,
+  _URC_END_OF_STACK = 5,
+  _URC_HANDLER_FOUND = 6,
+  _URC_INSTALL_CONTEXT = 7,
+  _URC_CONTINUE_UNWIND = 8
+} _Unwind_Reason_Code;
+struct _Unwind_Context { unsigned long __ip; };
+typedef _Unwind_Reason_Code (*_Unwind_Trace_Fn)(struct _Unwind_Context*, void*);
+unsigned long _Unwind_GetIP(struct _Unwind_Context* c) { return c->__ip; }
+unsigned long _Unwind_GetIPInfo(struct _Unwind_Context* c, int* before) {
+  *before = 0;
+  return c->__ip;
+}
+__attribute__((noinline)) _Unwind_Reason_Code _Unwind_Backtrace(_Unwind_Trace_Fn fn, void* arg) {
+  struct _Unwind_Context c = {(unsigned long)__builtin_return_address(0)};
+  return fn(&c, arg) == _URC_NO_REASON ? _URC_END_OF_STACK : _URC_FATAL_PHASE1_ERROR;
+}

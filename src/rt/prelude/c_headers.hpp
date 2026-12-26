@@ -45,6 +45,15 @@ struct ucontext_t {
   sigset_t uc_sigmask;
 };
 #endif
+//@section-cr linux/types.h linux/perf_event.h linux/input.h
+typedef signed char __s8;
+typedef unsigned char __u8;
+typedef short __s16;
+typedef unsigned short __u16, __le16, __be16;
+typedef int __s32;
+typedef unsigned __u32, __le32, __be32;
+typedef long long __s64;
+typedef unsigned long long __u64, __le64, __be64;
 //@section cxxabi.h
 const type_info* __ftl_exc_type_info();
 namespace abi {
@@ -99,6 +108,28 @@ struct Elf64_Phdr {
   Elf64_Addr p_vaddr, p_paddr;
   Elf64_Xword p_filesz, p_memsz, p_align;
 };
+struct dl_phdr_info {
+  Elf64_Addr dlpi_addr;
+  const char* dlpi_name;
+  const Elf64_Phdr* dlpi_phdr;
+  Elf64_Half dlpi_phnum;
+  unsigned long long dlpi_adds, dlpi_subs;
+  unsigned long dlpi_tls_modid;
+  void* dlpi_tls_data;
+};
+#if !defined(__APPLE__) && !defined(__ftl_host_os__)
+// The program is linked statically, so it is the only loaded object that is known here.
+int dl_iterate_phdr(int (*fn)(struct dl_phdr_info*, unsigned long, void*), void* arg) {
+  struct dl_phdr_info info = {};
+  info.dlpi_name = "";
+  info.dlpi_phdr = (const Elf64_Phdr*)getauxval(3);
+  info.dlpi_phnum = info.dlpi_phdr ? (Elf64_Half)getauxval(5) : 0;
+  info.dlpi_adds = 1;
+  for (int i = 0; i < info.dlpi_phnum; i++)
+    if (info.dlpi_phdr[i].p_type == 6) info.dlpi_addr = (Elf64_Addr)info.dlpi_phdr - info.dlpi_phdr[i].p_vaddr;
+  return fn(&info, sizeof info, arg);
+}
+#endif
 struct Elf64_Shdr {
   Elf64_Word sh_name, sh_type;
   Elf64_Xword sh_flags;
