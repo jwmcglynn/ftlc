@@ -3005,7 +3005,7 @@ class Lowerer {
                     if (e->fn->ty->base->is_float()) return fconst(0);
                     return iconst(0, e->fn->ty->base->kind == TypeKind::Void ? Ty::I64 : abi_ty(e->fn->ty->base));
                 }
-                if (!e->fn->body && !prog_.other_type_arms.empty()) [[unlikely]]
+                if (!e->fn->body && !e->fn->link && !prog_.other_type_arms.empty()) [[unlikely]]
                     if (auto it = prog_.other_type_arms.find(src_);
                         it != prog_.other_type_arms.end() && it->second.contains(e->fn)) {
                         emit(Op::Syscall, Ty::I64)->imm = asm_imm(AsmOp::Trap);
