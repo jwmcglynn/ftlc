@@ -1444,7 +1444,9 @@ void Parser::end_translation_unit() {
     if (group_end) {
         tu_local_.insert(tu_local_.end(), group_local_.begin(), group_local_.end());
         tu_tags_.insert(tu_tags_.end(), group_tags_.begin(), group_tags_.end());
+        tu_partials_.insert(tu_partials_.end(), group_partials_.begin(), group_partials_.end());
         group_local_.clear();
+        group_partials_.clear();
         group_tags_.clear();
     }
     forget_all_lookups();
@@ -1486,6 +1488,8 @@ void Parser::end_translation_unit() {
     }
     if (group_tags_.empty()) tu_tag_pos_.clear();
     tu_local_.clear();
+    for (TemplateDef* ps : tu_partials_) ps->other_unit = true;
+    tu_partials_.clear();
     tu_funcs_.clear();
     tu_tags_.clear();
     tu_distinct_tags_.clear();
