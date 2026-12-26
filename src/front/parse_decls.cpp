@@ -1842,6 +1842,7 @@ Type* Parser::enum_spec(StructDef* owner) {
                 prior = nullptr;
         }
         u32 tkey = 0;
+        Type* other = nullptr;
         if (tu_main_lines_ && !owner && depth() == 0 && class_body_depth_ == 0 && in_tu_main(name_at)) {
             tkey = interner().intern(ns_prefix(cur_ns_) + String(interner().name(name)));
             auto prev = tu_prev_enums_.find(tkey);
@@ -1850,7 +1851,7 @@ Type* Parser::enum_spec(StructDef* owner) {
                 if (!is(Tok::LBrace) || !done) prior = prev->second.t;
                 else if (tu_first_difference(prev->second.pos, enum_at) == SIZE_MAX)
                     prior = prev->second.t, same_as_prev = true;
-                else prior = nullptr;
+                else other = prev->second.t, prior = nullptr;
             }
         }
         if (!same_as_prev && prior && prior->is_enum && is(Tok::LBrace) && enum_scope(prior) && !owner
@@ -1882,6 +1883,13 @@ Type* Parser::enum_spec(StructDef* owner) {
                 }
             }
         } else {
+            // Another file's header defines an enumeration of this name: from here on only its includers see that one.
+            if (!other) other = prior;
+            if (other && other->is_enum && view_filter_ && !owner && depth() == 0 && class_body_depth_ == 0
+                && in_tu_main(name_at) && !tu_view_decls_.contains(other))
+                if (const EnumDef* d = enum_def(other); d->at.first != SIZE_MAX && d->at.second != tu_count_)
+                    for (auto* views : {&tu_view_decls_, &tu_view_enums_})
+                        (*views)[other].push_back({u32(d->at.second), read_of_line(toks_[d->at.first].loc().line)});
             String k = scope_prefix() + String(interner().name(name));
             enum_ty = new_enum(enum_key_used_.contains(k) ? k + "#" + std::to_string(enum_count_) : k);
         }
