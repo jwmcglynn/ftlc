@@ -3064,6 +3064,7 @@ class Parser {
     mutable Vec<u32> ns_view_seen_;
     Vec<bool> ns_dup_syms_;
     bool ns_view_hides(u64 id) const;
+    bool fns_hidden(const Entry& e, u32 sym) const;
     void unit_usings_end();
     void unit_header_statics();
     [[gnu::noinline]] Var* header_static_use(Var* v, SrcLoc loc);

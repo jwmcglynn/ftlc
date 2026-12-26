@@ -704,7 +704,7 @@ const Entry* Parser::lookup_ns(const Vec<Entry>& st, u32 sym, bool* local, const
         }
         if (view_filter_ && x.kind == EntryKind::Type && !x.rt && view_hides(x.p)) [[unlikely]]
             continue;
-        if (&x == skip) continue;
+        if (&x == skip || (skip && skip->kind == EntryKind::Func && fns_hidden(x, sym))) continue;
         int r = x.rt && !ns_effective(x.ns) ? lib_rank(sym) : ns_rank(x.ns);
         if (!x.rt && in_runtime() && r >= 0) r += 1 << 20;
         bool over_member = best && best->member && !x.member && !x.rt;
@@ -720,7 +720,26 @@ const Entry* Parser::lookup_ns(const Vec<Entry>& st, u32 sym, bool* local, const
     if (view_filter_ && !skip && sym < ns_dup_syms_.size() && ns_dup_syms_[sym] && best && best->kind == EntryKind::Namespace
         && !best->rt && ns_view_hides(u64(best->value)))
         if (const Entry* other = lookup_ns(st, sym, nullptr, best)) return other;
+    if (view_filter_ && !skip && best && fns_hidden(*best, sym)) [[unlikely]]
+        if (const Entry* other = lookup_ns(st, sym, nullptr, best)) return other;
     return best;
+}
+
+// Whether an entry holds only functions that this file does not see: a name of an outer namespace is then the one meant.
+bool Parser::fns_hidden(const Entry& e, u32 sym) const {
+    if (e.kind != EntryKind::Func || e.rt || e.depth != 0 || !e.ns || sym >= fn_places_.size()) return false;
+    const FnPlace& p = fn_places_[sym];
+    if (p.unit != ~0u) {
+        if (!p.unit || p.unit - 1 == tu_count_ || pos_ < tu_start_ || class_inst_depth_ || (fn_ && fn_->inst_depth)
+            || in_runtime() || !cxx() || tu_count_ >= parse_setup.unit_reads->size())
+            return false;
+        for (const Func* f = static_cast<const Func*>(e.p); f; f = f->next_overload)
+            if (f->runtime || f->extern_c || f->c_linkage) return false;
+        return !(p.read && reads_have((*parse_setup.unit_reads)[tu_count_], p.read));
+    }
+    for (const Func* f = static_cast<const Func*>(e.p); f; f = f->next_overload)
+        if (!f->view_kept || f->view_exact || !view_hides(f)) return false;
+    return true;
 }
 
 int Parser::lib_rank(u32 sym) const {
