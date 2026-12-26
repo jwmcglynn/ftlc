@@ -326,6 +326,16 @@ Stmt* Parser::asm_stmt(SrcLoc loc) {
                 t = x64, known = true;
                 break;
             }
+    bool rbit = arch_info.arch == Arch::A64 && t == "rbit %0,%1", frequency = arch_info.arch == Arch::A64 && t == "mrs %0,cntfrq_el0",
+         timer = frequency || (arch_info.arch == Arch::A64 && t == "mrs %0,cntvct_el0");
+    if ((rbit || timer) && outs.size() == 1 && ins.size() == usize(rbit) && outs[0].con == "=r"
+        && outs[0].e->is_lvalue() && outs[0].e->ty->is_integer() && outs[0].e->ty->size == 8
+        && (timer || (ins[0].con == "r" && ins[0].e->ty->is_integer() && ins[0].e->ty->size == 8))) {
+        Expr* e = mk(ExprKind::Syscall, long_type, loc);
+        e->ival = asm_imm(rbit ? AsmOp::Rbit : AsmOp::VirtualTimer, frequency);
+        if (rbit) e->args().push_back(cast(decay(ins[0].e), long_type));
+        return expr_stmt(cast(assign(outs[0].e, cast(e, outs[0].e->ty)), void_type), loc);
+    }
     if (!known) fatal(loc, "inline assembly for target {} is not supported by FTLC yet",
                       target_name());
     auto reg_of = [&](const Operand& op) -> String {
