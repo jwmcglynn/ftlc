@@ -3078,6 +3078,17 @@ class Lowerer {
                     if (e->fn->ty->base->is_float()) return fconst(0);
                     return iconst(0, e->fn->ty->base->kind == TypeKind::Void ? Ty::I64 : abi_ty(e->fn->ty->base));
                 }
+                if (!e->fn->body && !prog_.other_type_arms.empty()) [[unlikely]]
+                    if (auto it = prog_.other_type_arms.find(src_);
+                        it != prog_.other_type_arms.end() && it->second.contains(e->fn)) {
+                        emit(Op::Syscall, Ty::I64)->imm = asm_imm(AsmOp::Trap);
+                        emit(Op::Unreachable, Ty::None);
+                        set_block(new_block());
+                        Type* t = e->fn->ty->base;
+                        if (t->is_aggregate()) return new_alloca(t->size, t->align);
+                        if (t->is_float()) return fconst(0);
+                        return iconst(0, t->kind == TypeKind::Void ? Ty::I64 : abi_ty(t));
+                    }
                 bool terminate = e->fn == prog_.throw_point && !handlers();
                 Function* callee = func_of(terminate ? prog_.uncaught : e->fn);
                 f_->calls_vec_alloc |= callee->vec_alloc;
