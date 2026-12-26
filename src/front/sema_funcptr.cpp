@@ -1903,13 +1903,9 @@ bool Parser::build_fn_dispatchers() {
                                                                : cast(int_lit(0, int_type, loc), info.fty->base);
             to->list().push_back(return_of(zero, loc));
         };
-        auto absent = [&](Func* f) {
-            return !f->body && !f->lazy && !f->queued && !f->runtime && !f->inst_of && !unknown(f)
-                && vt_key(visible_func_type(f)) != sk;
-        };
-        auto trapped = [&](Stmt* to) {
-            to->list().push_back(expr_stmt(call_func(runtime_func("__builtin_trap"), {}, loc), loc));
-            no_function(to);
+        auto other_type = [&](Func* f, Func* in) {
+            if (!f->body && !f->runtime && !unknown(f) && vt_key(visible_func_type(f)) != sk)
+                prog_.other_type_arms[in].insert(f);
         };
         auto arm_of = [&](Func* f) {
             Func*& t = info.thunks[f];
@@ -1929,8 +1925,7 @@ bool Parser::build_fn_dispatchers() {
             }
             fn_ = t;
             Stmt* b = mk_stmt(StmtKind::Block, loc);
-            if (f && absent(f)) trapped(b);
-            else if (f) returned(b, target_call(f, t, convert));
+            if (f) other_type(f, t), returned(b, target_call(f, t, convert));
             else no_function(b);
             t->body = b;
             fn_ = d;
@@ -1949,12 +1944,7 @@ bool Parser::build_fn_dispatchers() {
                 d->fp_table.push_back({func_ids_[f], t});
                 continue;
             }
-            if (absent(f)) {
-                add_case(func_ids_[f]);
-                trapped(body);
-                if (info.fty->base->kind == TypeKind::Void || sret) body->list().push_back(mk_stmt(StmtKind::Return, loc));
-                continue;
-            }
+            other_type(f, d);
             if (unknown(f) || ((open || data_arms) && (info.noproto || vt_key(visible_func_type(f)) != sk))) {
                 finish(fitted(f, make_args()), func_ids_[f]);
                 continue;

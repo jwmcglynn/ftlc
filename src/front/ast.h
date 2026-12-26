@@ -747,6 +747,9 @@ struct Program {
     Vec<Pair<Func*, Var*>> weak_addrs;
     Vec<Pair<Var*, u32>> section_vars;
     i64 fn_ids = 0;
+    // Per dispatcher, the targets of another function type that had no definition yet: calling one is undefined, so a
+    // program that never defines it is valid.
+    UnorderedMap<const Func*, UnorderedSet<const Func*>> other_type_arms;
     struct WeakInit {
         Var* obj;
         u32 off;
