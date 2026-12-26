@@ -6983,6 +6983,7 @@ Type* Parser::overload_set_arg(Deduction& d, Type* pp, Expr* e) {
         for (Func* g = e->fn; g; g = g->next_overload) set.push_back(g);
         if (any_of(set, [](Func* g) { return !g->runtime; }))
             erase_if(set, [](Func* g) { return g->runtime; });
+        if (Func* f = sole_visible(e->fn)) return visible_func_type(f);
         if (set.size() == 1) return visible_func_type(set[0]);
     } else {
         collect_methods(e->fn->cls, e->fn->method, set);
