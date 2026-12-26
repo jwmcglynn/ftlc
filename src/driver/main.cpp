@@ -208,6 +208,7 @@ struct LinkFlags {
     bool unsigned_char = !Ftl::arch_info.char_signed;
     bool debug = false;
     bool ssp = false, ssp_strong = false, ssp_all = false;
+    bool dlopen = false;
     bool hardened = false;
     bool common = false;
     bool frame_pointer = false;
@@ -511,7 +512,9 @@ String target_topic() {
         "\toption turns on F, BW, DQ and VL)\n"
         "-mprefer-vector-width=<n>\n"
         "\tthe widest vectors the optimizer uses\n"
-        "-fx87-long-double\tlong double is the x87 80-bit type\n",
+        "-fx87-long-double\tlong double is the x87 80-bit type\n"
+        "-fdlopen\tLinux: load glibc and let dlopen open shared\n"
+        "\tlibraries, such as graphics drivers\n",
         "-march=<cpu>\taccepted and ignored: the code is for ARMv8.1\n"
         "\twith LSE atomics\n",
         "-mexec-model=reactor\tbuild a module without main: the host calls\n"
@@ -994,6 +997,10 @@ Options parse_args(int argc, char** argv) {
             o.link.ssp_all = a == "-fstack-protector-all";
             if (!Ftl::target_has_stack_protector && a[2] != 'n' && !contains(ignored_hardening, a))
                 ignored_hardening.push_back(a);
+        } else if (a == "-fdlopen" || a == "-fno-dlopen") {
+            o.link.dlopen = a == "-fdlopen";
+            if (o.link.dlopen && !Ftl::target_has_dlopen)
+                option_error("FTLC does not support '%s' on this target", a.c_str());
         } else if (a == "-fhardened") o.link.hardened = true;
         else if (a.starts_with("-fsanitize") || a.starts_with("-fno-sanitize"))
             sanitize_option(a);
@@ -1820,7 +1827,7 @@ constexpr LinkFlagField link_flag_fields[] = {
     {"uchar", &LinkFlags::unsigned_char, false}, {"debug", &LinkFlags::debug, false},
     {"ssp", &LinkFlags::ssp, false},             {"sspstrong", &LinkFlags::ssp_strong, false},
     {"sspall", &LinkFlags::ssp_all, false},      {"hardened", &LinkFlags::hardened, false},
-    {"common", &LinkFlags::common, false},
+    {"common", &LinkFlags::common, false},       {"dlopen", &LinkFlags::dlopen, false},
     {"fp", &LinkFlags::frame_pointer, false},
 };
 
@@ -1830,6 +1837,7 @@ void code_flags(const Options& opt) {
     Ftl::stack_protector = Ftl::target_has_stack_protector ? (l.ssp_all ? 3 : l.ssp_strong ? 2 : l.ssp ? 1 : 0) : 0;
     Ftl::plain_char_signed = !l.unsigned_char, Ftl::signed_wrap = l.wrapv;
     Ftl::rounding_math = l.rounding_math;
+    Ftl::dynamic_loading = l.dlopen;
 }
 
 bool runtime_library(StringView n) {

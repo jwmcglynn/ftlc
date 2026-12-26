@@ -1,0 +1,4 @@
+# Shared library cases
+
+Each file here is a complete program for x86-64 Linux with glibc. Build it with `-fdlopen` at `-O0` and `-O3`; it must
+exit with status 0. The programs load only glibc's own libraries.
