@@ -136,7 +136,7 @@ inline constexpr bool target_has_stack_protector = per_arch(true, false, false);
 inline constexpr bool target_clear_cache_is_noop = per_arch(true, false, true);
 inline constexpr bool target_fp_to_unsigned_negative_zero = per_arch(false, true, false);
 inline constexpr bool target_default_nan_negative = per_arch(true, false, true);
-inline constexpr bool target_has_dlopen = target_is_x64 && target_os_linux;
+inline constexpr bool target_has_dlopen = (target_is_x64 || arch_info.arch == Arch::A64) && target_os_linux;
 inline constexpr bool target_has_threads = target_os_unix;
 inline constexpr bool target_has_signals = target_os_unix;
 inline constexpr bool target_has_processes = target_os_unix;

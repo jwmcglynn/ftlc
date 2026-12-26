@@ -571,7 +571,7 @@ static void __ftl_main_stack(long* lo, long* hi) {
   }
   close(fd);
 }
-#if defined(__x86_64__)
+#if (defined(__x86_64__) || defined(__aarch64__)) && !defined(__ftl_host_os__)
 void __ftl_dl_stack(struct __ftl_thread* t, long* lo, long* hi);
 #else
 void __ftl_dl_stack(struct __ftl_thread* t, long* lo, long* hi) {}
