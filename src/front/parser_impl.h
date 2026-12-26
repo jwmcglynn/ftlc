@@ -190,6 +190,7 @@ struct TemplateDecl {
     String sig_shape;
     Vec<bool> pattern_defaults;
     LazyVec<TemplateDef*> partials;
+    bool other_unit = false;
     LazyVec<TemplateDef*> nested_defs;
     PartialPattern* pattern_memo = nullptr;
     Type* shape_of = nullptr;
@@ -1695,6 +1696,8 @@ class Parser {
     bool hides_template(TemplateDef* x, TemplateDef* y);
     int partial_spec_order(TemplateDef* td, TemplateDef* x, TemplateDef* y);
     TemplateDef* pick_partial(TemplateDef* td, const Vec<TArg>& args, Vec<TArg>& out);
+    void note_partial(TemplateDef* ps);
+    void add_partial(TemplateDef* primary, TemplateDef* ps);
     const Vec<TArg>* partial_pattern(TemplateDef* td, TemplateDef* ps, usize nargs);
     Type* partial_nttp_type(TemplateDef* ps, usize j);
     bool saw_ellipsis_ = false;
@@ -2893,6 +2896,7 @@ class Parser {
     u32 find_member_off(Type* cls, HookId field);
     bool decl_internal_ = false;
     Vec<Pair<u32, void*>> tu_local_;
+    Vec<TemplateDef*> tu_partials_, group_partials_;
     UnorderedSet<Func*> tu_funcs_;
     Vec<Pair<u32, Func*>> tu_main_funcs_;
     UnorderedSet<Func*> tu_hdr_redeclared_;
