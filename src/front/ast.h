@@ -683,6 +683,7 @@ struct Func {
     u32 nx_defer = 0;
     bool queued = false;
     bool body_use = false;
+    bool addr_evaluated = false;
     bool declared_inline = false;
     u32 inline_unit = 0;
     u32 c_ext_unit = 0;

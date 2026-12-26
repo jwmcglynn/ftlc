@@ -4357,7 +4357,9 @@ Type* Parser::declarator(Type* base, u32* name, Vec<Var*>* params, bool direct_i
             Type* saved_class = cur_class_;
             if (!cur_class_ && this_var_ && this_var_->ty->base == cls) cur_class_ = cls;
             Var* sv_xobj = explicit_this_;
+            usize sv_nx_at = exchange(nx_defer_at_, 0);
             ret = type_name();
+            nx_defer_at_ = sv_nx_at, nx_defer_ty_ = nullptr;
             if (ret->cv && ret->is_scalar()) ret = Types::unqual(ret);
             explicit_this_ = sv_xobj;
             restore_quals();
