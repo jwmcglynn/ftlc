@@ -854,6 +854,15 @@ int __ftl_mac_kevent(int kq, const void* in, int n, void* out, int room, const v
     if (e[1] >> 16 & 0x4000) e[2] = (unsigned long)__ftl_mac_errno((int)e[2]);
   return r;
 }
+void* pthread_get_stackaddr_np(pthread_t t) {
+  pthread_attr_t a;
+  return pthread_getattr_np(t, &a) ? 0 : (void*)a.__r[1];
+}
+unsigned long pthread_get_stacksize_np(pthread_t t) {
+  pthread_attr_t a;
+  return pthread_getattr_np(t, &a) ? 0 : (unsigned long)a.__stack;
+}
+typedef unsigned qos_class_t;
 int pthread_set_qos_class_self_np(unsigned c, int priority) { return (int)__ftl_mac_errno(__darwin_pthread_set_qos_class_self_np(c, priority)); }
 int pthread_cond_timedwait_relative_np(pthread_cond_t* c, pthread_mutex_t* m, const struct timespec* wait) {
   struct timespec t;
