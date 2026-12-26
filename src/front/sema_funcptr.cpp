@@ -1851,9 +1851,12 @@ bool Parser::build_fn_dispatchers() {
             int ints = 0, floats = 0;
             for (Type* p : info.fty->params) {
                 raw &= word(p);
-                ++(p->kind != TypeKind::Ref && p->is_float() ? floats : ints);
+                bool fp = p->kind != TypeKind::Ref && p->is_float();
+                ++(fp ? floats : ints);
+                // Apple's arm64 packs stack arguments by size; the wide helper passes 8-byte slots
+                if (target_os_macos && !fp && ints > 8) raw &= p->kind == TypeKind::Ref || p->size == 8;
             }
-            raw &= ints <= (dynamic_loading ? 15 : 5) && floats <= 8;
+            raw &= ints <= (dynamic_loading || target_os_macos ? 15 : 5) && floats <= 8;
             if (raw && from_data) raw_fn = runtime_func(ints <= 5 ? "__ftl_fnptr_raw" : "__ftl_fnptr_raw_wide");
             i64 span = 0;
             for (Func* f : *all) span = max(span, func_ids_[f]);
