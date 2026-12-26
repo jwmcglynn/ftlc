@@ -3078,6 +3078,8 @@ class Parser {
     u32 read_of_line(u32 line) const;
     bool reads_have(const Vec<u32>& reads, u32 read) const;
     bool unseen_exact(const void* p) const;
+    UnorderedMap<const void*, Vec<Pair<u32, u32>>> c_linkage_views_;
+    bool fn_seen_here(Func* f, u32 sym, SrcLoc loc);
     bool view_hides(const void* p, bool enums = false) const;
     bool fn_hidden(Func* f) { return f->view_kept && fn_view_hides(f); }
     bool fn_view_hides(Func* f);
@@ -3361,6 +3363,8 @@ class Parser {
     Func* nttp_default_func(Expr* e);
     Expr* nttp_default_overload(Expr* e, TemplateDef* td, const Vec<TArg>& given, usize i);
     Func* overload_for(Func* head, Type* fty);
+    Func* chain_overload(Func* head, Type* fty);
+    Func* sole_visible(Func* head);
     Expr* bind_fn_ref(Expr* e, Type* to);
     Func* fn_ref_conversion(Type* ct, Type* fty);
     UnorderedMap<Func*, Vec<TemplateDef*>> template_refs_;

@@ -138,9 +138,29 @@ Expr* Parser::func_address(Func* f, SrcLoc loc) {
 }
 
 Func* Parser::overload_for(Func* head, Type* fty) {
+    Func* f = chain_overload(head, fty);
+    return f ? f : head;
+}
+
+Func* Parser::sole_visible(Func* head) {
+    if (!fn_views_ || !head->next_overload) return nullptr;
+    Func* one = nullptr;
     for (Func* f = head; f; f = f->next_overload)
-        if (func_has_type(f, fty)) return f;
-    return head;
+        if (!fn_hidden(f)) {
+            if (one) return nullptr;
+            one = f;
+        }
+    return one;
+}
+
+Func* Parser::chain_overload(Func* head, Type* fty) {
+    Func* hidden = nullptr;
+    for (Func* f = head; f; f = f->next_overload)
+        if (func_has_type(f, fty)) {
+            if (!fn_hidden(f)) return f;
+            if (!hidden) hidden = f;
+        }
+    return hidden;
 }
 
 Func* Parser::fn_ref_conversion(Type* ct, Type* fty) {
@@ -255,8 +275,7 @@ Func* Parser::target_overload(const Expr* e, Type* fty) {
             if (func_has_type(f, fty) && (!best || better_specialization(f, best))) best = f;
         if (best) return best;
     }
-    for (Func* f = e->fn; f; f = f->next_overload)
-        if (func_has_type(f, fty)) return f;
+    if (Func* f = chain_overload(e->fn, fty)) return f;
     if (auto p = partial_refs_.find(e); p != partial_refs_.end())
         return specialization_of_type({e->fn->inst_of}, fty, e->loc, &p->second);
     auto it = mixed_refs_.find(e);

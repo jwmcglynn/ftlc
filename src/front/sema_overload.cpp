@@ -419,7 +419,11 @@ Func* Parser::declare_func(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& params) {
 
 void Parser::note_fn_view(Func* f, u32 sym, SrcLoc loc, bool first) {
     note_fn_place(sym, loc);
-    if (!view_filter_ || !cxx() || f->cls || in_runtime() || f->runtime || ((f->extern_c || f->c_linkage) && !decl_internal_)) return;
+    if (!view_filter_ || !cxx() || f->cls || in_runtime() || f->runtime) return;
+    if ((f->extern_c || f->c_linkage) && !decl_internal_) {
+        if (depth() == 0) (f->view_exact ? tu_view_decls_ : c_linkage_views_)[f].push_back({u32(tu_count_), read_of_line(loc.line)});
+        return;
+    }
     if (first && (depth() != 0 || class_body_depth_ || cur_class_)) return;
     if (FnPlace& p = fn_places_[sym]; p.unit != ~0u) {
         if (first) fn_pending_.push_back({f, p.pending}), p.pending = u32(fn_pending_.size());
@@ -445,6 +449,17 @@ void Parser::note_fn_place(u32 sym, SrcLoc loc) {
         tu_view_decls_[fn_pending_[i - 1].first].push_back({p.unit - 1, p.read}), fn_pending_[i - 1].first->view_kept = true;
     if (p.pending) fn_views_ = cand_filters_ = true;
     p = {~0u, 0, 0};
+}
+
+bool Parser::fn_seen_here(Func* f, u32 sym, SrcLoc loc) {
+    if (!view_filter_ || tu_funcs_.contains(f)) return true;
+    note_fn_place(sym, loc);
+    if (sym >= fn_places_.size() || fn_places_[sym].unit != ~0u) return true;
+    if (auto it = c_linkage_views_.find(f); it != c_linkage_views_.end()) {
+        for (Pair<u32, u32> e : it->second) tu_view_decls_[f].push_back(e);
+        c_linkage_views_.erase(it);
+    }
+    return !unseen_exact(f);
 }
 
 int Parser::inline_ns_redeclared(const Func* f, u32 sym, u32 ns, SrcLoc loc) {
@@ -623,8 +638,15 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
                     return nf;
                 }
         }
+        Func* other_linkage = nullptr;
         for (Func **at = nullptr, *f = head; f; at = &f->next_overload, f = f->next_overload)
             if (!cxx() || (same_redecl_signature(f) && !cv_differs(f))) {
+                // A static function of another file is not this one, even when both come from one header.
+                if (cxx() && depth() == 0 && e->ns == cur_ns_ && !in_runtime() && !f->runtime
+                    && decl_internal_ != bool(f->attrs & FnAttr::Internal) && !fn_seen_here(f, name, loc)) {
+                    other_linkage = f;
+                    continue;
+                }
                 if (cxx() && e->ns != cur_ns_ && depth() == 0 && decl_ns_ < 0 && !force_global_ && !in_runtime()
                     && !f->runtime && !f->extern_c)
                     if (int via = inline_ns_redeclared(f, name, e->ns, loc); via > 0) return declared_anew();
@@ -690,6 +712,17 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
                 }
                 return f;
             }
+        if (other_linkage) {
+            Func* nf = make();
+            for (Func* f : {other_linkage, nf}) f->view_exact = f->view_kept = true;
+            if (auto it = c_linkage_views_.find(nf); it != c_linkage_views_.end()) c_linkage_views_.erase(it);
+            tu_view_decls_[nf].push_back({u32(tu_count_), read_of_line(loc.line)});
+            fn_views_ = cand_filters_ = true;
+            if (!decl_internal_ && (nf->extern_c || nf->c_linkage))
+                if (auto [it, fresh] = asm_symbol_funcs_.try_emplace(name, nf); !fresh) asm_same_func_.push_back({nf, it->second});
+            nf->next_overload = head, const_cast<Entry*>(e)->p = nf, forget_lookup(name);
+            return nf;
+        }
         chain = &head->next_overload;
         if (cxx() && e->ns == cur_ns_ && depth() == 0 && !force_global_ && !in_runtime() && !head->runtime)
             for (Func* g = head; g && !used_chain; g = g->next_overload) used_chain = g->ns != cur_ns_;
