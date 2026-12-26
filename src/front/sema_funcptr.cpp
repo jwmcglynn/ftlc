@@ -1176,7 +1176,7 @@ Expr* Parser::assign_function(Expr* obj, Expr* c, SrcLoc loc, Expr* made) {
         c = lib_call("__ftl_fp_wrap", {func_address(c->fn, loc)}, loc);
     else if (c->kind != ExprKind::InitList
              && ((c->kind != ExprKind::FuncRef && c->ty->kind == TypeKind::Ptr && c->ty->base->kind == TypeKind::Func
-                  && !(same_signature(c->ty->base, fty) && same_type(c->ty->base->base, fty->base)
+                  && !(!dynamic_loading && same_signature(c->ty->base, fty) && same_type(c->ty->base->base, fty->base)
                        && c->ty->base->nx == fty->nx && !ret_cv_differs(c->ty->base)))
                  || c->ty->mem_of)) {
         if (!fn_) {
@@ -1477,14 +1477,15 @@ Expr* Parser::fp_wide_call(Expr* id, const Vec<Expr*>& args, bool sse, SrcLoc lo
     return c;
 }
 Expr* Parser::fp_raw_call(Func* raw, Func* in, Type* rt, SrcLoc loc) {
-    Expr* c = mk(ExprKind::Call, rt, loc);
+    bool narrow = rt->kind != TypeKind::Void && !rt->is_float() && rt->size < 4;
+    Expr* c = mk(ExprKind::Call, narrow ? long_type : rt, loc);
     c->fn = raw;
     use(raw);
     Var* id = in->params[in->fp_id];
     c->args().push_back(var_node(id, id->ty, loc));
     for (Var* p : in->params)
         if (p != id) c->args().push_back(var_node(p, p->ty, loc));
-    return c;
+    return narrow ? cast(rt->size == 1 ? cast(c, uchar_type) : c, rt) : c;
 }
 Stmt* Parser::fp_raw_test(Func* raw, Func* in, Type* rt, SrcLoc loc) {
     Stmt* s = mk_stmt(StmtKind::If, loc);
@@ -1745,7 +1746,7 @@ bool Parser::build_fn_dispatchers() {
             return upcast(v, cls);
         };
         auto& cls = wrapper_users_[info.wrapper ? wrap_key(info.fty) : sk];
-        bool from_data = fp_raw_.contains(sk);
+        bool from_data = dynamic_loading || fp_raw_.contains(sk);
         bool data_other = data_in && any_of(fp_data_fns_, [&](Func* f) { return vt_key(visible_func_type(f)) != sk; });
         usize to_wide = open ? !fp_wide_fns_.empty() : data_other ? 2 + fp_data_fns_.size() : 0;
         if (info.built_fns == fns.size() && info.built_cls == cls.size() && info.built_raw == from_data
@@ -1852,11 +1853,11 @@ bool Parser::build_fn_dispatchers() {
                 raw &= word(p);
                 ++(p->kind != TypeKind::Ref && p->is_float() ? floats : ints);
             }
-            raw &= ints <= 5 && floats <= 8;
-            if (raw && from_data) raw_fn = runtime_func("__ftl_fnptr_raw");
+            raw &= ints <= (dynamic_loading ? 15 : 5) && floats <= 8;
+            if (raw && from_data) raw_fn = runtime_func(ints <= 5 ? "__ftl_fnptr_raw" : "__ftl_fnptr_raw_wide");
             i64 span = 0;
             for (Func* f : *all) span = max(span, func_ids_[f]);
-            table = raw && all->size() >= fp_table_min && usize(span) <= 32 * all->size() + 256;
+            table = raw && ints <= 5 && all->size() >= fp_table_min && usize(span) <= 32 * all->size() + 256;
         }
         d->fp_table.clear();
         auto unknown = [](const Func* f) { return !f->body && f->ty->noproto; };
@@ -1925,6 +1926,8 @@ bool Parser::build_fn_dispatchers() {
                 }
                 to->list().push_back(sw);
             }
+            if (dynamic_loading && !info.wrapper)
+                to->list().push_back(expr_stmt(cast(call_func(runtime_func("__ftl_dl_bad_call"), {}, loc), void_type), loc));
             if (info.fty->base->kind == TypeKind::Void || sret) return;
             Expr* zero = info.fty->base->kind == TypeKind::Ref ? int_lit(0, ptr(info.fty->base->base), loc)
                                                                : cast(int_lit(0, int_type, loc), info.fty->base);

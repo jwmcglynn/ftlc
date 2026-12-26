@@ -7968,6 +7968,41 @@ void generate(Function* f, const Module& m, const CodegenOptions& opts, FuncCode
             out.a.byte(b);
         return;
     }
+    if (f->is_runtime && f->name == "__ftl_fnptr_raw_wide" && !target_os_windows) {
+        for (u8 b : {0x48, 0x81, 0xFF, 0, 0, 1, 0,
+                     0x72, 0x3D,
+                     0x55, 0x48, 0x89, 0xE5,
+                     0x49, 0x89, 0xFB})
+            out.a.byte(b);
+        for (int k = 10; k >= 1; --k)
+            for (int b : {0xFF, 0x75, 16 + 8 * k}) out.a.byte(u8(b));
+        for (u8 b : {0x48, 0x89, 0xF7,
+                     0x48, 0x89, 0xD6,
+                     0x48, 0x89, 0xCA,
+                     0x4C, 0x89, 0xC1,
+                     0x4D, 0x89, 0xC8,
+                     0x4C, 0x8B, 0x4D, 0x10,
+                     0x41, 0xFF, 0xD3,
+                     0xC9, 0xC3,
+                     0x31, 0xC0,
+                     0x31, 0xD2,
+                     0x66, 0x0F, 0xEF, 0xC0,
+                     0xC3})
+            out.a.byte(b);
+        return;
+    }
+    if (f->is_runtime && f->name == "__ftl_dl_call" && target_has_dlopen) {
+        for (u8 b : {0x41, 0xFF, 0xE0}) out.a.byte(b);
+        return;
+    }
+    if (f->is_runtime && f->name == "__ftl_dl_entry" && target_has_dlopen) {
+        for (u8 b : {0x48, 0x8D, 0x05, 1, 0, 0, 0, 0xC3,
+                     0x48, 0x83, 0xEC, 0x08})
+            out.a.byte(b);
+        if (Function* g = find_function(m, "__ftl_dl_thread_main")) out.calls.push_back({out.a.call(), g});
+        for (u8 b : {0x48, 0x83, 0xC4, 0x08, 0xC3}) out.a.byte(b);
+        return;
+    }
     if (f->is_runtime && f->name == "__ftl_vdso_call") {
         out.a.byte(0xFF), out.a.byte(0xE2);
         return;
@@ -8178,12 +8213,14 @@ static void emit_start(Image& img, const Module& m, bool stack_protector) {
         img.add_call(img.a.call(), exit_fn);
         return img.a.ud2();
     }
-    img.a.mov_r_i32(RDI, 0x1002);
-    img.a.byte(0xBE);
-    img.add_abs({u32(img.a.pos()), img.link.tcb, 0, false});
-    img.a.u32le(0);
-    img.a.mov_r_i32(RAX, 158);
-    img.a.syscall();
+    if (!dynamic_loading) {
+        img.a.mov_r_i32(RDI, 0x1002);
+        img.a.byte(0xBE);
+        img.add_abs({u32(img.a.pos()), img.link.tcb, 0, false});
+        img.a.u32le(0);
+        img.a.mov_r_i32(RAX, 158);
+        img.a.syscall();
+    }
     constexpr StringView gate = "__ftl_cpu_gate";
     bool own_gate = false;
     for (Function* f : m.funcs)
@@ -8205,7 +8242,7 @@ static void emit_start(Image& img, const Module& m, bool stack_protector) {
             img.add_abs({u32(img.a.last_abs_disp), i32(g), 0, false});
         }
     if (stack_protector) {
-        if (Function* f = find_function(m, "__ftl_ssp_init")) img.add_call(img.a.call(), f);
+        if (Function* f = find_function(m, "__ftl_ssp_init"); f && !dynamic_loading) img.add_call(img.a.call(), f);
         img.a.mov_rm(RDI, Mem{RSP, NoReg, 1, 0}, false);
         img.a.lea(RSI, Mem{RSP, NoReg, 1, 8});
     }

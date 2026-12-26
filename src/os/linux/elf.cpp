@@ -10,7 +10,7 @@ using namespace IR;
 namespace {
 
 constexpr u64 image_base = 0x400000;
-constexpr u32 elf_headers_size = 64 + 4 * 56;
+constexpr u32 elf_headers_size = 64 + 4 * 56, elf_dynamic_headers_size = 64 + 7 * 56;
 constexpr usize text_offset = target_os_windows ? os_info.max_page : (elf_headers_size + 15) & ~usize(15);
 constexpr u64 page = os_info.max_page;
 
@@ -134,8 +134,54 @@ struct SymbolData {
 #include "os/windows/pe.h"
 #endif
 
+namespace {
+
+constexpr char elf_loader[] = "/lib64/ld-linux-x86-64.so.2";
+constexpr char elf_names[] = "\0libc.so.6\0libdl.so.2\0libpthread.so.0\0dlsym";
+constexpr usize dynamic_entries = 13;
+
+struct DynamicSection {
+    u64 addr = 0;
+    usize names = 0, symbols = 0, relocs = 0, table = 0;
+};
+
+DynamicSection place_dynamic(Vec<u8>& data, u64 data_addr) {
+    while ((data_addr + data.size()) % 16) data.push_back(0);
+    DynamicSection d;
+    d.addr = data_addr + data.size();
+    d.names = sizeof elf_loader;
+    d.symbols = (d.names + sizeof elf_names + 7) & ~usize{7};
+    d.relocs = d.symbols + 2 * 24;
+    d.table = d.relocs + 24;
+    data.resize(data.size() + d.table + dynamic_entries * 16, 0);
+    return d;
+}
+
+void fill_dynamic(
+    Vec<u8>& data, u64 data_addr, const DynamicSection& d, const IR::Module& m, const Vec<u64>& glob_addr,
+    const Vec<u8>& glob_live
+) {
+    u8* base = data.data() + (d.addr - data_addr);
+    auto put = [&](usize at, auto... v) { ((std::memcpy(base + at, &v, sizeof v), at += sizeof v), ...); };
+    std::memcpy(base, elf_loader, sizeof elf_loader);
+    std::memcpy(base + d.names, elf_names, sizeof elf_names);
+    put(d.symbols + 24, u32{38}, u8{0x12}, u8{0}, u16{0}, u64{0}, u64{0});
+    u64 slot = 0;
+    for (usize i = 0; i < m.globals.size(); ++i)
+        if (glob_live[i] && m.globals[i].name == "__ftl_dl_dlsym") slot = glob_addr[i];
+    constexpr u64 r_x86_64_64 = 1;
+    if (slot) put(d.relocs, slot, u64{1} << 32 | r_x86_64_64, u64{0});
+    enum : u64 { Needed = 1, Strtab = 5, Symtab = 6, Rela = 7, RelaSz = 8, RelaEnt = 9, StrSz = 10, SymEnt = 11, Debug = 21, BindNow = 24 };
+    put(d.table, u64{Needed}, u64{1}, u64{Needed}, u64{11}, u64{Needed}, u64{22}, u64{Strtab}, d.addr + d.names, u64{Symtab}, d.addr + d.symbols,
+        u64{Rela}, d.addr + d.relocs, u64{RelaSz}, u64{slot ? 24u : 0u}, u64{RelaEnt}, u64{24}, u64{StrSz},
+        u64{sizeof elf_names}, u64{SymEnt}, u64{24}, u64{BindNow}, u64{0}, u64{Debug}, u64{0});
+}
+
+}
+
 void write_executable(const char* path, LinkImage& img, IR::Module& m) {
-    usize text_off = img.code_align > 16 && !target_os_windows
+    usize text_off = dynamic_loading ? (elf_dynamic_headers_size + max(img.code_align, 16u) - 1) & ~usize(max(img.code_align, 16u) - 1)
+        : img.code_align > 16 && !target_os_windows
         ? (elf_headers_size + img.code_align - 1) & ~usize(img.code_align - 1)
         : text_offset;
     usize text_end = text_off + img.code_size;
@@ -246,6 +292,8 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     std::memcpy(data.data() + (tcb_addr - data_addr), &tcb_addr, 8);
     u64 tls_image = data_addr + data.size() - (tls_size - tls_init);
     data.resize(data.size() + tls_init, 0);
+    DynamicSection dyn;
+    if (dynamic_loading) dyn = place_dynamic(data, data_addr);
     usize bss = data.size();
     for (int big = 0; big < 2; ++big)
         for (usize i = 0; i < m.globals.size(); ++i) {
@@ -272,6 +320,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
             std::memcpy(image_at(glob_addr[i]), info, 40);
             break;
         }
+    if (dynamic_loading) fill_dynamic(data, data_addr, dyn, m, glob_addr, glob_live);
     static_assert(std::endian::native == std::endian::little, "patch32 stores the word's host bytes");
     auto patch32 = [&](u32 at, u32 v) { std::memcpy(img.code + at, &v, 4); };
     auto patch_or = [&](u32 at, u32 bits) {
@@ -377,13 +426,20 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     const u8 ident[16] = {0x7f, 'E', 'L', 'F', 2, 1, 1, 0};
     std::memcpy(out.data(), ident, 16);
     put(16, u16{2}, u16{arch_info.elf_machine}, u32{1}, u64{image_base + text_off}, u64{64});
-    put(52, u16{64}, u16{56}, u16{4});
+    put(52, u16{64}, u16{56}, u16(dynamic_loading ? 7 : 4));
     constexpr u32 pt_load = 1, pt_gnu_stack = 0x6474e551, pf_x = 1, pf_w = 2, pf_r = 4;
+    constexpr u32 pt_dynamic = 2, pt_interp = 3, pt_tls = 7;
     usize ph = 64;
     auto segment = [&](u32 type, u32 flags, u64 off, u64 addr, u64 file_size, u64 mem_size, u64 align) {
         put(ph, type, flags, off, addr, addr, file_size, mem_size, align);
         ph += 56;
     };
+    if (dynamic_loading) {
+        u64 at = dyn.addr - data_addr + data_off;
+        segment(pt_interp, pf_r, at, dyn.addr, sizeof elf_loader, sizeof elf_loader, 1);
+        segment(pt_dynamic, pf_r | pf_w, at + dyn.table, dyn.addr + dyn.table, dynamic_entries * 16, dynamic_entries * 16, 8);
+        segment(pt_tls, pf_r, tls_start - data_addr + data_off, tls_start, tls_size, tls_size, tls_align);
+    }
     segment(pt_load, pf_r | pf_x, 0, image_base, text_end, text_end, page);
     segment(pt_load, pf_r, ro_off, ro_addr, ro.size(), ro.size(), page);
     segment(pt_load, pf_r | pf_w, data_off, data_addr, data.size(), max<usize>(bss, 1), page);
