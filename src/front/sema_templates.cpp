@@ -8033,6 +8033,8 @@ bool Parser::incomplete_class_in(const Type* t, int depth) {
 
 bool Parser::unseen_class_in(Type* t, int depth) {
     while (t && (t->kind == TypeKind::Ptr || t->kind == TypeKind::Ref || t->kind == TypeKind::Array)) t = t->base;
+    if (t && t->kind == TypeKind::TParam && t->pack)
+        return any_of(t->params, [&](Type* el) { return unseen_class_in(el, depth); });
     if (!t || !t->is_struct() || !t->sd) return false;
     if (class_unseen(t)) return true;
     if (depth > 0 && t->sd->tmpl)
