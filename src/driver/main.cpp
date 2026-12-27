@@ -2964,7 +2964,8 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Ftl::gnu89_inline = opt.gnu89_inline;
     Ftl::fcommon = opt.link.common, Ftl::unit_common = unit_common.empty() ? nullptr : &unit_common;
     Ftl::unit_contracts = unit_contracts.empty() ? nullptr : &unit_contracts;
-    Ftl::no_exceptions = opt.link.no_exceptions;
+    Ftl::no_exceptions = unit_no_exceptions.empty()
+        ? opt.link.no_exceptions : std::ranges::all_of(unit_no_exceptions, [](u8 n) { return n != 0; });
     Ftl::unit_no_exceptions = unit_no_exceptions.empty() ? nullptr : &unit_no_exceptions;
     Ftl::macro_prefix_map = opt.macro_prefix_map;
     if (!Ftl::target_is_x64 && x87_long_double) Ftl::fatal("-fx87-long-double: the x87 80-bit type exists on x86-64 only");
