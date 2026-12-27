@@ -44,8 +44,8 @@ def _tokens(text):
     out, word, started, quote, escaped = [], "", False, "", False
     for c in text.elems():
         if escaped:
-            # in double quotes a backslash only escapes these
-            word += c if not quote or c in "\"\\$`" else "\\" + c
+            # in double quotes a backslash only escapes these two
+            word += c if not quote or c in "\"\\" else "\\" + c
             escaped = False
         elif c == "\\" and quote != "'":
             escaped, started = True, True
@@ -56,7 +56,7 @@ def _tokens(text):
                 word += c
         elif c in "'\"":
             quote, started = c, True
-        elif c in " \t\n\r":
+        elif c in " \t":
             if started:
                 out.append(word)
             word, started = "", False
@@ -67,14 +67,20 @@ def _tokens(text):
         fail("unterminated quote or backslash in the flag: " + text)
     return out + [word] if started else out
 
-def _expand(ctx, flags, targets):
+def _substitute(ctx, text, targets):
+    if "$(" not in text:
+        return text
+    text = ctx.expand_location(text, targets)
+    for name, value in ctx.var.items():
+        text = text.replace("$(" + name + ")", value)
+    return text
+
+def _expand(ctx, flags, targets, split = True):
     out = []
     for flag in flags:
-        if "$(" in flag:
-            flag = ctx.expand_location(flag, targets)
-            for name, value in ctx.var.items():
-                flag = flag.replace("$(" + name + ")", value)
-        out += _tokens(flag.replace("$$", "$"))
+        # "$$" is a "$" that starts no variable
+        flag = "$".join([_substitute(ctx, part, targets) for part in flag.split("$$")])
+        out += _tokens(flag) if split else [flag]
     return out
 
 def _escaped(flag):
@@ -149,7 +155,7 @@ def _compile(target, ctx, deps):
     common.add_all(depset(quote, transitive = [context.quote_includes]), before_each = "-iquote")
     common.add_all(context.includes, before_each = "-I")
     if not own:
-        for i in _expand(ctx, getattr(attr, "includes", []), []):
+        for i in _expand(ctx, getattr(attr, "includes", []), [], split = False):
             path = package if i == "." else package + "/" + i
             common.add_all([path, ctx.bin_dir.path + "/" + path], before_each = "-isystem")
     common.add_all(context.system_includes, before_each = "-isystem")
@@ -159,7 +165,8 @@ def _compile(target, ctx, deps):
     common.add_all(defines, format_each = "-D%s", map_each = _escaped)
 
     cpp = ctx.fragments.cpp
-    copts = _expand(ctx, getattr(attr, "copts", []), location_targets)
+    split = "no_copts_tokenization" not in ctx.features + getattr(attr, "features", [])
+    copts = _expand(ctx, getattr(attr, "copts", []), location_targets, split = split)
     c_flags = cpp.copts + cpp.conlyopts + copts + _expand(ctx, getattr(attr, "conlyopts", []), location_targets)
     cxx_flags = cpp.copts + cpp.cxxopts + copts + _expand(ctx, getattr(attr, "cxxopts", []), location_targets)
     objects = []
@@ -220,11 +227,9 @@ def _link_impl(ctx):
             ", ".join(unsupported),
         ))
     out = ctx.actions.declare_file(ctx.label.name)
-    args = ctx.actions.args()
-    args.use_param_file("@%s", use_always = False)
-    args.set_param_file_format("shell")
+    args = _flag_file(ctx)
     args.add_all(["-w", "-j", str(_LINK_JOBS)])
-    args.add_all(ctx.attr.linkopts)
+    args.add_all(ctx.attr.linkopts, map_each = _escaped)
     args.add_all(info.objects)
     args.add("-o", out)
     ctx.actions.run(
