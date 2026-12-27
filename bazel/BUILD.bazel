@@ -1,0 +1,25 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+# The compiler that ftlc.bzl runs. Point it at another one with --@ftlc//bazel:compiler=//some:ftlc
+label_flag(
+    name = "compiler",
+    build_setting_default = ":ftlc",
+    visibility = ["//visibility:public"],
+)
+
+# A cc_library with system headers that FTLC does not bring, for example X11's.
+# Set it with --@ftlc//bazel:system_headers=//some:headers
+label_flag(
+    name = "system_headers",
+    build_setting_default = ":no_headers",
+    visibility = ["//visibility:public"],
+)
+
+cc_library(name = "no_headers")
+
+exports_files(["ftlc.bzl"])
+
+filegroup(
+    name = "ftlc",
+    srcs = glob(["bin/ftlc"], allow_empty = True),
+)
