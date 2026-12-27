@@ -5758,6 +5758,12 @@ class Parser {
     Expr* user_alloc_aligned(Type* t, const char* op, Vec<Expr*> args, SrcLoc loc, bool global = false);
     bool global_alloc_ = false;
     bool alloc_ops_ = false;
+    // Bit 0: the program replaces the global operator new and operator delete; bit 1: also the one for over-aligned types.
+    int own_new_ = 0;
+    void find_own_new();
+    void link_own_new();
+    Vec<Func*> own_ops_;
+    usize own_ops_seen_ = 0;
     bool alloc_scan_done_ = false;
     void predeclare_alloc_ops();
     bool aligned_alloc_lookup_ = false;

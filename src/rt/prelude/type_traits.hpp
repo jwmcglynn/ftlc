@@ -1570,8 +1570,8 @@ template <class T> struct __ftl_vec_members {
   template <class It> requires __ftl_iter_arg<It> void assign(It f, It l) { __ftl_vec_assign(*(vector<T>*)this, f, l); }
   void assign(initializer_list<T> il) { __ftl_vec_assign(*(vector<T>*)this, il.begin(), il.end()); }
   static T* __block(long n) {
-    if constexpr (alignof(T) > 16) return (T*)__ftl_alloc_aligned(alignof(T), n * sizeof(T));
-    else return (T*)malloc(n * sizeof(T));
+    if constexpr (alignof(T) > 16) return (T*)(__builtin_ftl_own_new() ? __ftl_cxx_aligned(alignof(T), n * sizeof(T)) : __ftl_alloc_aligned(alignof(T), n * sizeof(T)));
+    else return (T*)(__builtin_ftl_own_new() ? (char*)__ftl_user_new(n * sizeof(T)) : (char*)malloc(n * sizeof(T)));
   }
   static T* __realloc(T* s, long n, T* d, bool release = true, T* x = nullptr, long k = 0) {
     if constexpr (is_nothrow_move_constructible_v<T>) {
@@ -1588,12 +1588,12 @@ template <class T> struct __ftl_vec_members {
       } catch (...) {
         __ftl_destroy_fwd(d, i);
         __ftl_destroy_fwd(x, k);
-        free(d);
+        __builtin_ftl_own_new() ? __ftl_user_delete(d) : free(d);
         throw;
       }
       for (long j = 0; j < n; j++) s[j].~T();
     }
-    if (release) free(s);
+    if (release) __builtin_ftl_own_new() ? __ftl_user_delete(s) : free(s);
     return d;
   }
   void reserve(unsigned long n) {
@@ -1656,7 +1656,7 @@ template <class T> struct __ftl_vec_members {
           try {
             __make<true>(d + at, (long)n, &x);
           } catch (...) {
-            free(d);
+            __builtin_ftl_own_new() ? __ftl_user_delete(d) : free(d);
             throw;
           }
         }
@@ -1669,11 +1669,11 @@ template <class T> struct __ftl_vec_members {
         } catch (...) {
           for (long j = 0; j < i; j++) d[j < at ? j : j + (long)n].~T();
           __ftl_destroy_fwd(d + at, (long)n);
-          free(d);
+          __builtin_ftl_own_new() ? __ftl_user_delete(d) : free(d);
           throw;
         }
         __ftl_destroy_fwd(__p, __n);
-        free(__p);
+        __builtin_ftl_own_new() ? __ftl_user_delete(__p) : free(__p);
         __p = d;
         __n += (long)n;
         __cap = len;
@@ -1735,7 +1735,7 @@ template <class T> struct __ftl_vec_members {
           try {
             __make<Fill>(d + o, n - o, x);
           } catch (...) {
-            free(d);
+            __builtin_ftl_own_new() ? __ftl_user_delete(d) : free(d);
             throw;
           }
         }

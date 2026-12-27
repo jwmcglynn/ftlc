@@ -667,8 +667,43 @@ char* __ftl_alloc_raw(long n) {
 }
 void* __ftl_operator_new(unsigned long n) { return __ftl_alloc((long)n); }
 void __ftl_operator_delete(void* p) { free(p); }
+// Set when the program replaces the global operator new and operator delete. The containers of the C++ library then take
+// their memory from those functions and assume nothing about it: no block header, no free lists, not zeroed. The parser
+// links the first three to the program's functions; bit 1 says that there is one for over-aligned types.
+#define __FTL_OWN_NEW (__builtin_ftl_own_new() & 1)
+void* __ftl_user_new(unsigned long n);
+void* __ftl_user_new_aligned(unsigned long n, unsigned long al);
+void __ftl_user_delete(void* p);
+void* aligned_alloc(unsigned long al, unsigned long n);
+// The containers' own allocation calls: a program that does not replace operator new calls malloc and free directly.
+#define __FTL_CXX_FREE(p)                                                                                              \
+  do {                                                                                                                 \
+    if (__FTL_OWN_NEW) __ftl_user_delete(p);                                                                           \
+    else free(p);                                                                                                      \
+  } while (0)
+void* __ftl_cxx_malloc(unsigned long n) {
+  if (__FTL_OWN_NEW) return __ftl_user_new(n);
+  return malloc(n);
+}
+void __ftl_cxx_free(void* p) {
+  if (__FTL_OWN_NEW) __ftl_user_delete(p);
+  else free(p);
+}
+char* __ftl_cxx_alloc(long n) {
+  if (__FTL_OWN_NEW) {
+    char* p = (char*)__ftl_user_new((unsigned long)n);
+    if (!p) __ftl_out_of_memory();
+    return (char*)memset(p, 0, (unsigned long)n);
+  }
+  return __ftl_alloc(n);
+}
+void* __ftl_cxx_aligned(unsigned long al, unsigned long n) {
+  if (__builtin_ftl_own_new() & 2) return __ftl_user_new_aligned(n, al);
+  return aligned_alloc(al, n);
+}
 __thread long __ftl_node_freed[__FTL_HL_MAX + 1];
 char* __ftl_node_take(long n) {
+  if (__FTL_OWN_NEW) return __ftl_cxx_alloc(n);
   if ((unsigned long)n <= 1024) {
     long c = n > 0 ? (n + 15) >> 4 : 1;
     char* p = __ftl_free_lists[c];
@@ -687,6 +722,7 @@ char* __ftl_node_take(long n) {
   return __ftl_alloc(n);
 }
 __attribute__((noinline)) char* __ftl_node_alloc(long n) {
+  if (__FTL_OWN_NEW) return __ftl_cxx_alloc(n);
   if ((unsigned long)(n - 1) < 1024) {
     long c = (n + 15) >> 4;
     char* p = __ftl_run_next[c];
@@ -699,6 +735,10 @@ __attribute__((noinline)) char* __ftl_node_alloc(long n) {
   return __ftl_alloc(n);
 }
 void __ftl_node_free(char* p, long n) {
+  if (__FTL_OWN_NEW) {
+    __ftl_user_delete(p);
+    return;
+  }
   if (!p) return;
   if ((unsigned long)(n - 1) >= 1024) {
     free(p);

@@ -1527,7 +1527,7 @@ struct ConstEval {
             return hard_fail();
         }
         if (n == "malloc" || n == "__ftl_alloc" || n == "__ftl_alloc_exc" || n == "__ftl_alloc_raw"
-            || n == "__ftl_malloc_slow" || n == "operator new" || n == "operator new[]") {
+            || n == "__ftl_malloc_slow" || n == "__ftl_user_new" || n == "__ftl_cxx_alloc" || n == "operator new" || n == "operator new[]") {
             if (v.size() != 1 && !(v.size() == 2 && n.starts_with("operator new"))) return fail();
             if (v[0] < 0) return limit("an allocation of a negative size");
             *out = ptr_of(new_heap_block(usize(v[0])), 0);
@@ -1559,7 +1559,7 @@ struct ConstEval {
             store(v[0] + cap_off, Types::long_type, c);
             return ok;
         }
-        if (n == "free" || n == "__ftl_free_later" || n == "operator delete" || n == "operator delete[]") {
+        if (n == "free" || n == "__ftl_free_later" || n == "__ftl_user_delete" || n == "operator delete" || n == "operator delete[]") {
             *out = 0;
             return v.size() == 0 || free_block(v[0]);
         }

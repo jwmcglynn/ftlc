@@ -14,7 +14,7 @@ template <class A> struct pair<A, __ftl_none> {
 template <class N> inline constexpr long __ftl_node_bytes = (long)sizeof(N) + (alignof(N) > 16 ? 1L << 20 : 0);
 template <class N> N* __ftl_node_make() {
   if constexpr (alignof(N) <= 16) return (N*)__ftl_node_alloc(sizeof(N));
-  else return (N*)memset(__ftl_alloc_aligned(alignof(N), sizeof(N)), 0, sizeof(N));
+  else return (N*)memset((__builtin_ftl_own_new() ? __ftl_cxx_aligned(alignof(N), sizeof(N)) : __ftl_alloc_aligned(alignof(N), sizeof(N))), 0, sizeof(N));
 }
 struct __ftl_node_guard {
   char* p;
