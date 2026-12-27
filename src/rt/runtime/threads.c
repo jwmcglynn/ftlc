@@ -583,8 +583,12 @@ int pthread_getattr_np(pthread_t t, pthread_attr_t* a) {
   if (h == &__ftl_main_thread) {
     a->__r[0] = 0;
     __ftl_main_stack(&lo, &hi);
-  } else if (__builtin_ftl_dlopen()) __ftl_dl_stack(h, &lo, &hi);
-  else lo = (long)h->map + 4096, hi = (long)h->map + h->map_size;
+  } else {
+    if (__builtin_ftl_dlopen()) __ftl_dl_stack(h, &lo, &hi);
+    else lo = (long)h->map + 4096, hi = (long)h->map + h->map_size - 128;
+    // The thread's variables are above its stack.
+    if (hi > lo) hi = (hi - __ftl_tls_info[1]) & ~15L;
+  }
   a->__stack = hi > lo ? hi - lo : __ftl_thread_stack;
   a->__r[1] = lo + a->__stack;
   return 0;
