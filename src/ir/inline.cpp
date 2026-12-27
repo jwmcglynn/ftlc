@@ -34,7 +34,7 @@ bool is_backend_builtin(const Function& f) {
 }
 static bool pins_frame(const Inst* i) {
     AsmOp k = asm_kind(i);
-    return k == AsmOp::Syscall || k == AsmOp::FrameAddr || k == AsmOp::NakedBlob;
+    return k == AsmOp::Syscall || k == AsmOp::FrameAddr || k == AsmOp::StackAlloc || k == AsmOp::NakedBlob;
 }
 static inline bool is_noreturn_call(const Inst* i) {
     return i && i->op == Op::Call && never_returns(i->callee);
