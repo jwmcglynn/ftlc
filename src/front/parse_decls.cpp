@@ -1497,6 +1497,7 @@ Type* Parser::struct_spec() {
             bool def = is(Tok::LBrace) || (cxx() && is(Tok::Colon) && peek(1).kind != Tok::Colon);
             if (def && prev->second.pos != SIZE_MAX) {
                 if (Type* same = tu_same_class(key, name, loc)) {
+                    if (same->is_struct() && same->sd) class_copy(same->sd);
                     if (!slot && cxx()) declare(name, EntryKind::Type, same, 0, loc);
                     if (!slot) tu_tag(key, same, loc);
                     slot = same;
@@ -6587,6 +6588,7 @@ bool Parser::class_redefined(Type* st, SrcLoc loc) {
         error(loc, "redefinition of '{} {}'", sd->is_union ? "union" : sd->declared_as_class ? "class" : "struct",
               (cxx() ? Types::display(st) : String(interner().name(sd->name))));
     }
+    class_copy(sd);
     final_pending_ = false;
     skip_class_body();
     return true;
