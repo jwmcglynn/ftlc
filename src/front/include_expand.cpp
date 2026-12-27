@@ -136,6 +136,9 @@ String file_id(const String& path) {
 }
 bool file_exists(const String& path) { return !file_id(path).empty(); }
 
+// Starts the name of a file that -include found by a relative path: it is not looked up next to the source file.
+constexpr char from_current_dir = '\1';
+
 struct IncludeFiles {
     Vec<String> dirs;
     usize quote_dirs = 0;
@@ -146,6 +149,7 @@ struct IncludeFiles {
         if (at) *at = -1;
         if (n.empty()) return "";
         if (n[0] == '/') return exists(n) ? n : "";
+        if (n[0] == from_current_dir) return exists(n.substr(1)) ? n.substr(1) : "";
         if (!angle && from < 0)
             if (String path = dir + n; exists(path)) return path;
         for (usize k = max(usize(max(from, 0)), angle ? quote_dirs : 0); k < dirs.size(); ++k)

@@ -15,11 +15,16 @@ int two();' > "$1/inc/lib/b.h"
     echo '#pragma once
 enum { sibling = 3 };' > "$1/inc/lib/sibling.h"
     echo '#define FORCED 4' > "$1/gen/forced.h"
+    echo '#define FORCED_HERE 6
+inline const char* forced_file() { return __FILE__; }' > "$1/gen/here.h"
+    mkdir "$1/src/gen"; echo '#error a forced header is not looked up next to the source file' > "$1/src/gen/here.h"
+    ln -s "$1" "$1-link"
     echo '#include <lib/a.h>
 #include "sub/local.h"
 #include <cstring>
 int main() {
-    return two() + sibling + FORCED + local == 14 && !std::strcmp(header_file(), "inc/lib/a.h")
+    return two() + sibling + FORCED + FORCED_HERE + local == 20 && !std::strcmp(forced_file(), "gen/here.h")
+        && !std::strcmp(header_file(), "inc/lib/a.h")
         && !std::strcmp(__FILE__, "src/one.cpp") ? 0 : 1;
 }' > "$1/src/one.cpp"
     echo 'enum { local = 5 };' > "$1/src/sub/local.h"
@@ -29,13 +34,15 @@ int two() { return 2; }' > "$1/src/two.cpp"
 for d in a b c; do make_tree "$t/$d"; done
 for d in a b; do
     for f in one two; do
-        # one directory is given as an absolute path, as some build systems do
-        (cd "$t/$d" && "$cc" -std=c++20 -ffile-compilation-dir=. -Iinc -isystem "$t/$d/gen" -include forced.h -c src/$f.cpp -o $f.o)
+        # one directory is given as an absolute path through a symbolic link; one forced header is in the search path
+        # and the other is named from the current directory
+        (cd "$t/$d" && "$cc" -std=c++20 -ffile-compilation-dir=. -Iinc -isystem "$t/$d-link/gen" \
+            -include forced.h -include gen/here.h -c src/$f.cpp -o $f.o)
     done
 done
 cmp "$t/a/one.o" "$t/b/one.o"; cmp "$t/a/two.o" "$t/b/two.o"
-if grep -q "$t" "$t/a/one.o"; then echo "the object holds an absolute path"; exit 1; fi
-mv "$t/a/one.o" "$t/a/two.o" "$t/c/"; rm -rf "$t/a" "$t/b"
+if grep -q "${t##*/}" "$t/a/one.o"; then echo "the object holds an absolute path"; exit 1; fi
+mv "$t/a/one.o" "$t/a/two.o" "$t/c/"; rm -rf "$t/a" "$t/b" "$t/a-link" "$t/b-link"
 for o in -O0 -O3; do
     (cd "$t/c" && "$cc" $o one.o two.o -o "p$o" && "./p$o")
 done
