@@ -1035,5 +1035,5 @@ __thread char* __ftl_pending_free;
 void __ftl_free_later(char* p) {
   char* q = __ftl_pending_free;
   __ftl_pending_free = p;
-  if (q) free(q);
+  if (q) __FTL_CXX_FREE(q);
 }

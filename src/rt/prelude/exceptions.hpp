@@ -161,7 +161,7 @@ template <bool rv, class T> T* __ftl_vec_insert_obs(void* vp, long at, T* val) {
     return d + at;
   }
   long nc = n ? 2 * n : 1;
-  T* nb = (T*)(alignof(T) > 16 ? __ftl_alloc_aligned(alignof(T), nc * sizeof(T)) : __ftl_alloc(nc * sizeof(T)));
+  T* nb = (T*)(alignof(T) > 16 ? (__builtin_ftl_own_new() ? __ftl_cxx_aligned(alignof(T), nc * sizeof(T)) : __ftl_alloc_aligned(alignof(T), nc * sizeof(T))) : (__builtin_ftl_own_new() ? __ftl_cxx_alloc(nc * sizeof(T)) : __ftl_alloc(nc * sizeof(T))));
   if constexpr (rv) new (nb + at) T(static_cast<T&&>(*val));
   else new (nb + at) T(*val);
   if constexpr (is_nothrow_move_constructible_v<T> || !is_copy_constructible_v<T>) {
@@ -180,12 +180,12 @@ template <bool rv, class T> T* __ftl_vec_insert_obs(void* vp, long at, T* val) {
     } catch (...) {
       for (long j = 0; j < k; j++) nb[j < at ? j : j + 1].~T();
       nb[at].~T();
-      free(nb);
+      __builtin_ftl_own_new() ? __ftl_user_delete(nb) : free(nb);
       throw;
     }
     for (long k = 0; k < n; k++) d[k].~T();
   }
-  free(d);
+  __builtin_ftl_own_new() ? __ftl_user_delete(d) : free(d);
   v->p = (char*)nb;
   v->n = n + 1;
   v->cap = nc;
@@ -201,7 +201,7 @@ template <class T> void __ftl_vec_reloc_copy(T* d, T* s, long n, T* x) {
   } catch (...) {
     for (long j = 0; j < i; j++) d[j].~T();
     x->~T();
-    free(d);
+    __builtin_ftl_own_new() ? __ftl_user_delete(d) : free(d);
     throw;
   }
   for (long k = 0; k < n; k++) s[k].~T();

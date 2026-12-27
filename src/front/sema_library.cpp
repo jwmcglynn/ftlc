@@ -4290,6 +4290,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         hard_off_seen_ = !lex_options.hardened;
         return int_lit(lex_options.hardened ? 1 : 0, bool_type, loc);
     }
+    if (nullary("__builtin_ftl_own_new")) return int_lit(own_new_, int_type, loc);
     if (nullary("__builtin_ftl_vector_bytes")) return int_lit(target_vector_bytes, int_type, loc);
     if (name.size() >= 14 && name[10] <= 'Z' && name.starts_with("__builtin_") && peek(1).kind == Tok::LParen
         && peek(2).kind == Tok::RParen) {
