@@ -614,6 +614,19 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
                 head->link = nf;
             return user_entry(nf);
         }
+        if (unit_langs_ && !cur_ns_ && !in_runtime()) {
+            // A file-local function of the other language belongs to a file that has ended.
+            auto ended = [&](const Func* f) {
+                return (f->attrs & FnAttr::Internal) && f->c_linkage && f->c_linkage != (cxx() ? 2 : 1);
+            };
+            Func* live = head;
+            while (live && ended(live)) live = live->next_overload;
+            if (!live) return declared_anew();
+            if (live != head) head = live, const_cast<Entry*>(e)->p = live, forget_lookup(name);
+            for (Func* f = live; f->next_overload;)
+                if (ended(f->next_overload)) f->next_overload = f->next_overload->next_overload;
+                else f = f->next_overload;
+        }
         if (unit_langs_ && !cxx() && !cur_ns_) {
             bool cxx_only = true;
             for (Func* f = head; f && cxx_only; f = f->next_overload) cxx_only = !f->c_linkage;
@@ -624,6 +637,7 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
             for (Func* f = head; f; f = f->next_overload)
                 if (f->c_linkage && f->c_linkage != lang
                     && !(same_signature(f->ty, ty) && !cv_differs(f) && same_type(f->ty->base, ty->base))) {
+                    if (decl_internal_) return declared_anew();
                     Func* c = f;
                     while (c->link) c = c->link;
                     if (is(Tok::LBrace) && c->body && tu_main_lines_)
