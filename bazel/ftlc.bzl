@@ -13,10 +13,14 @@ load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 
 _C = ["c", "S", "s"]
 _CXX = ["cc", "cpp", "cxx", "c++", "C"]
-_PREBUILT = ["o", "a", "so", "lo", "pic.o", "pic.a", "dylib"]
+# Prebuilt files, and languages that FTLC does not compile
+_UNSUPPORTED = ["o", "a", "so", "lo", "dylib", "m", "mm", "cu", "cl"]
 
 # Flags about warnings and Clang's driver, which change nothing here
 _DROPPED = ("-W", "-Q", "-pedantic", "--pedantic")
+
+def _used(flag):
+    return flag.startswith("-Wp,") or not flag.startswith(_DROPPED)
 
 FtlcInfo = provider(
     doc = "FTLC objects of a target and its dependencies.",
@@ -24,7 +28,7 @@ FtlcInfo = provider(
         "objects": "depset of object files",
         "headers": "depset of every file the objects were compiled with, needed again by the link",
         "runfiles": "runfiles of the data attributes",
-        "prebuilt": "depset of labels that bring a prebuilt object or library, which FTLC cannot link",
+        "unsupported": "depset of labels with files that FTLC can neither compile nor link",
     },
 )
 
@@ -35,6 +39,34 @@ def _targets(value):
         return [v for v in value if type(v) == "Target"]
     return []
 
+def _tokens(text):
+    """Splits a flag as a Bourne shell does, which cc_library also does with its attributes."""
+    out, word, started, quote, escaped = [], "", False, "", False
+    for c in text.elems():
+        if escaped:
+            # in double quotes a backslash only escapes these
+            word += c if not quote or c in "\"\\$`" else "\\" + c
+            escaped = False
+        elif c == "\\" and quote != "'":
+            escaped, started = True, True
+        elif quote:
+            if c == quote:
+                quote = ""
+            else:
+                word += c
+        elif c in "'\"":
+            quote, started = c, True
+        elif c in " \t\n\r":
+            if started:
+                out.append(word)
+            word, started = "", False
+        else:
+            word += c
+            started = True
+    if quote or escaped:
+        fail("unterminated quote or backslash in the flag: " + text)
+    return out + [word] if started else out
+
 def _expand(ctx, flags, targets):
     out = []
     for flag in flags:
@@ -42,8 +74,18 @@ def _expand(ctx, flags, targets):
             flag = ctx.expand_location(flag, targets)
             for name, value in ctx.var.items():
                 flag = flag.replace("$(" + name + ")", value)
-        out.append(flag)
+        out += _tokens(flag.replace("$$", "$"))
     return out
+
+def _escaped(flag):
+    # FTLC, like GCC, takes a backslash in a parameter file as an escape even in single quotes.
+    return flag.replace("\\", "\\\\")
+
+def _flag_file(ctx):
+    args = ctx.actions.args()
+    args.use_param_file("@%s", use_always = True)
+    args.set_param_file_format("shell")
+    return args
 
 def _aspect_impl(target, ctx):
     attr = ctx.rule.attr
@@ -58,26 +100,26 @@ def _aspect_impl(target, ctx):
     runfiles = ctx.runfiles(transitive_files = depset(transitive = [d[DefaultInfo].files for d in data])).merge_all(
         [d[DefaultInfo].default_runfiles for d in data] + [t.runfiles for t in transitive],
     )
-    objects, headers, prebuilt = [], [], []
+    objects, headers, unsupported = [], [], []
     if hasattr(attr, "srcs") and (CcInfo in target or ctx.rule.kind in ["cc_binary", "cc_test"]):
-        objects, headers, prebuilt = _compile(target, ctx, deps)
+        objects, headers, unsupported = _compile(target, ctx, deps)
     elif CcInfo in target:
         # another rule that provides C++: its headers are used, a library it brings cannot be
         headers = [target[CcInfo].compilation_context.headers]
         if [1 for i in target[CcInfo].linking_context.linker_inputs.to_list() if i.owner == target.label and i.libraries]:
-            prebuilt = [str(target.label)]
+            unsupported = [str(target.label)]
     return [FtlcInfo(
         objects = depset(objects, transitive = [t.objects for t in transitive], order = "topological"),
         headers = depset(transitive = headers + [t.headers for t in transitive]),
         runfiles = runfiles,
-        prebuilt = depset(prebuilt, transitive = [t.prebuilt for t in transitive]),
+        unsupported = depset(unsupported, transitive = [t.unsupported for t in transitive]),
     )]
 
 def _compile(target, ctx, deps):
     attr = ctx.rule.attr
     files = ctx.rule.files
     sources = [f for f in files.srcs if f.extension in _C + _CXX]
-    prebuilt = [str(target.label)] if [f for f in files.srcs if f.extension in _PREBUILT] else []
+    unsupported = [str(target.label)] if [f for f in files.srcs if f.extension in _UNSUPPORTED] else []
     own = [target] if CcInfo in target else []
     context = cc_common.merge_compilation_contexts(
         compilation_contexts = [t[CcInfo].compilation_context for t in own + deps + [ctx.attr._system_headers] if CcInfo in t],
@@ -90,14 +132,12 @@ def _compile(target, ctx, deps):
     ]
     inputs = depset(extra + sources, transitive = [context.headers])
     if not sources:
-        return [], [inputs], prebuilt
+        return [], [inputs], unsupported
 
     location_targets = _targets(attr.srcs) + _targets(getattr(attr, "data", None)) + \
-                       _targets(getattr(attr, "additional_compiler_inputs", None)) + _targets(attr.deps)
+                       _targets(getattr(attr, "additional_compiler_inputs", None)) + _targets(getattr(attr, "deps", None))
     opt = ctx.var["COMPILATION_MODE"] == "opt"
-    common = ctx.actions.args()
-    common.use_param_file("@%s", use_always = False)
-    common.set_param_file_format("shell")
+    common = _flag_file(ctx)
     common.add_all(["-w", "-ffile-compilation-dir=."])
     if opt:
         common.add("-DNDEBUG")
@@ -114,12 +154,12 @@ def _compile(target, ctx, deps):
             common.add_all([path, ctx.bin_dir.path + "/" + path], before_each = "-isystem")
     common.add_all(context.system_includes, before_each = "-isystem")
     common.add_all(context.external_includes, before_each = "-isystem")
-    common.add_all(context.defines, format_each = "-D%s")
+    common.add_all(context.defines, format_each = "-D%s", map_each = _escaped)
     defines = _expand(ctx, getattr(attr, "local_defines", []) + ([] if own else getattr(attr, "defines", [])), location_targets)
-    common.add_all(defines, format_each = "-D%s")
+    common.add_all(defines, format_each = "-D%s", map_each = _escaped)
 
     cpp = ctx.fragments.cpp
-    copts = _expand(ctx, attr.copts, location_targets)
+    copts = _expand(ctx, getattr(attr, "copts", []), location_targets)
     c_flags = cpp.copts + cpp.conlyopts + copts + _expand(ctx, getattr(attr, "conlyopts", []), location_targets)
     cxx_flags = cpp.copts + cpp.cxxopts + copts + _expand(ctx, getattr(attr, "cxxopts", []), location_targets)
     objects = []
@@ -127,8 +167,8 @@ def _compile(target, ctx, deps):
         # a path that keeps sources of the same name apart
         stem = source.short_path.replace("../", "external/")
         obj = ctx.actions.declare_file("_ftlc/{}/{}.o".format(target.label.name, stem))
-        args = ctx.actions.args()
-        args.add_all([f for f in (cxx_flags if source.extension in _CXX else c_flags) if not f.startswith(_DROPPED)])
+        args = _flag_file(ctx)
+        args.add_all([f for f in (cxx_flags if source.extension in _CXX else c_flags) if _used(f)], map_each = _escaped)
         # The link optimizes at the highest level of any object, so a level chosen for one target must not stay.
         args.add("-O3" if opt else "-O0")
         args.add("-c", source)
@@ -143,7 +183,7 @@ def _compile(target, ctx, deps):
             progress_message = "FTLC compiling " + source.short_path,
         )
         objects.append(obj)
-    return objects, [inputs], prebuilt
+    return objects, [inputs], unsupported
 
 # `dep` and `actual`: rules that wrap a test, for example to change its configuration
 _DEP_ATTRS = ["deps", "implementation_deps", "interface_deps", "dep", "actual"]
@@ -173,11 +213,11 @@ def _link_resources(_os, _inputs):
 def _link_impl(ctx):
     binary = ctx.attr.binary
     info = binary[FtlcInfo]
-    prebuilt = info.prebuilt.to_list()
-    if prebuilt:
-        fail("FTLC links only what it compiled, but {} needs the prebuilt files of {}".format(
+    unsupported = info.unsupported.to_list()
+    if unsupported:
+        fail("FTLC links only what it compiled, but {} needs files of {} that are prebuilt or in another language".format(
             binary.label,
-            ", ".join(prebuilt),
+            ", ".join(unsupported),
         ))
     out = ctx.actions.declare_file(ctx.label.name)
     args = ctx.actions.args()
