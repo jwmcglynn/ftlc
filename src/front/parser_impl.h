@@ -4580,6 +4580,12 @@ class Parser {
     Stmt* return_of(Expr* e, SrcLoc loc) { Stmt* s = mk_stmt(StmtKind::Return, loc); s->expr = e; return s; }
     Stmt* block_of(InitList<Stmt*> list, SrcLoc loc);
     Func* reloc_helper(Type* cls);
+    // The element size for the runtime calls that allocate. When the program replaces operator new, the alignment of an
+    // over-aligned type is above bit 40, see __FTL_ESZ.
+    Expr* elem_size(const Type* et, SrcLoc loc = {}) {
+        return int_lit(et->size | (own_new_ && et->align > 16 ? i64(et->align) << 40 : 0), long_type, loc);
+    }
+    Expr* vec_free(Expr* v, const Type* et, SrcLoc loc);
     Expr* vec_slot(Var* slot, SrcLoc loc);
     Expr* vec_append(Expr* v, const Function<Expr*(Expr*)>& make_elem, SrcLoc loc);
     static bool inert_push_arg(const Expr* e, const Var* self);
@@ -4675,7 +4681,7 @@ class Parser {
         Expr* max_cur = int_lit(INT64_MAX - INT64_MAX / esz, long_type, loc);
         Expr* n = str_len_checked(cast(args[0], long_type), max_cur, "cannot create std::vector larger than max_size()", loc);
         Expr* count = guarded_count(n, esz, loc);
-        Expr* r = rt_call(HookId::rt_vec_resize, {addr_of(ve), count, int_lit(et->size, long_type)}, loc);
+        Expr* r = rt_call(HookId::rt_vec_resize, {addr_of(ve), count, elem_size(et)}, loc);
         if (args.size() == 1) {
             if (cxx() && et->is_class() && needs_construction(et))
                 r = comma(

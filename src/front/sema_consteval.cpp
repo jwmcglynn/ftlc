@@ -1484,6 +1484,11 @@ struct ConstEval {
             *out = ptr_of(new_heap_block(usize(v[0])), 0);
             return true;
         }
+        if (n == "__ftl_cxx_aligned" && v.size() == 2) {
+            if (v[1] < 0) return limit("an allocation of a negative size");
+            *out = ptr_of(new_heap_block(usize(v[1])), 0);
+            return true;
+        }
         if (n == "calloc") {
             i64 size = 0;
             if (v.size() != 2 || v[0] < 0 || v[1] < 0 || __builtin_mul_overflow(v[0], v[1], &size)) return fail();
@@ -1495,6 +1500,7 @@ struct ConstEval {
             i64 data_off = p->vec_off(HookId::vec_data), cap_off = p->vec_off(HookId::vec_cap);
             i64 cap = load(v[0] + cap_off, Types::long_type);
             i64 cnt = load(v[0] + p->vec_off(HookId::vec_size), Types::long_type);
+            if (p->own_new_) v[2] &= (i64(1) << 40) - 1;
             *out = 0;
             if (!ok || v[1] <= cap) return ok;
             i64 c = regrow ? v[1] : std::max(cnt * 2, v[1]);
@@ -1510,7 +1516,7 @@ struct ConstEval {
             store(v[0] + cap_off, Types::long_type, c);
             return ok;
         }
-        if (n == "free" || n == "__ftl_free_later" || n == "__ftl_user_delete" || n == "operator delete" || n == "operator delete[]") {
+        if (n == "free" || n == "__ftl_free_later" || n == "__ftl_free_later_aligned" || n == "__ftl_user_delete" || n == "__ftl_cxx_free_aligned" || n == "operator delete" || n == "operator delete[]") {
             *out = 0;
             return v.size() == 0 || free_block(v[0]);
         }

@@ -23,7 +23,7 @@ template <class N> N* __ftl_nnew() {
 }
 template <class N> void __ftl_ndel(N* p) {
   if constexpr (alignof(N) <= 16) __ftl_node_free((char*)p, sizeof(N));
-  else (__builtin_ftl_own_new() ? __ftl_user_delete(p) : free(p));
+  else __builtin_ftl_own_new() ? __ftl_cxx_free_aligned(p, alignof(N)) : free(p);
 }
 template <class N> struct __ftl_nguard {
   N* n;
@@ -242,6 +242,10 @@ class deque : public __ftl_seq_ops<deque<T, A>> {
   static T* __block() {
     T* p = (T*)(alignof(T) > 16 ? (__builtin_ftl_own_new() ? __ftl_cxx_aligned(alignof(T), B * sizeof(T)) : aligned_alloc(alignof(T), B * sizeof(T))) : (__builtin_ftl_own_new() ? (char*)__ftl_user_new(B * sizeof(T)) : (char*)malloc(B * sizeof(T))));
     return p ? p : (T*)(__builtin_ftl_own_new() ? __ftl_cxx_alloc((long)(B * sizeof(T))) : __ftl_alloc((long)(B * sizeof(T))));
+  }
+  static void __drop_block(T* p) {
+    if constexpr (alignof(T) > 16) __builtin_ftl_own_new() ? __ftl_cxx_free_aligned(p, alignof(T)) : free(p);
+    else __builtin_ftl_own_new() ? __ftl_user_delete(p) : free(p);
   }
   T* __new_block() { return allocator_traits<A>::__alloc(__a, B); }
   void __free_block(T* p) { allocator_traits<A>::__dealloc(__a, p, B); }
@@ -482,8 +486,8 @@ class deque : public __ftl_seq_ops<deque<T, A>> {
   ~deque() {
     clear();
     if constexpr (__std) {
-      if (m) __builtin_ftl_own_new() ? __ftl_user_delete(*__first_node) : free(*__first_node);
-      __builtin_ftl_own_new() ? __ftl_user_delete(m) : free(m);
+      if (m) __drop_block(*__first_node);
+      if (m) __builtin_ftl_own_new() ? __ftl_user_delete(m) : free(m);
     } else {
       if (m) this->__free_block(*__first_node);
       this->__free_map();
@@ -587,7 +591,7 @@ class deque : public __ftl_seq_ops<deque<T, A>> {
       if constexpr (__std) new (p) T(static_cast<X&&>(a)...);
       else allocator_traits<A>::construct(__a, p, static_cast<X&&>(a)...);
     } catch (...) {
-      if constexpr (__std) __builtin_ftl_own_new() ? __ftl_user_delete(*__first_node++) : free(*__first_node++);
+      if constexpr (__std) __drop_block(*__first_node++);
       else this->__free_block(*__first_node++);
       __first_cur = __first_blk = *__first_node;
       throw;
@@ -596,13 +600,13 @@ class deque : public __ftl_seq_ops<deque<T, A>> {
     return *p;
   }
   void __back_block_done() {
-    if constexpr (__std) __builtin_ftl_own_new() ? __ftl_user_delete(*__end_node--) : free(*__end_node--);
+    if constexpr (__std) __drop_block(*__end_node--);
     else this->__free_block(*__end_node--);
     __end_last = *__end_node + B - 1;
     __end_cur = __end_last;
   }
   void __front_block_done() {
-    if constexpr (__std) __builtin_ftl_own_new() ? __ftl_user_delete(*__first_node++) : free(*__first_node++);
+    if constexpr (__std) __drop_block(*__first_node++);
     else this->__free_block(*__first_node++);
     __first_cur = __first_blk = *__first_node;
   }
@@ -662,7 +666,7 @@ class deque : public __ftl_seq_ops<deque<T, A>> {
         else allocator_traits<A>::destroy(__a, i.cur);
       }
     for (T** b = __first_node + 1; b <= __end_node; b++) {
-      if constexpr (__std) __builtin_ftl_own_new() ? __ftl_user_delete(*b) : free(*b);
+      if constexpr (__std) __drop_block(*b);
       else this->__free_block(*b);
     }
     __end_node = __first_node;

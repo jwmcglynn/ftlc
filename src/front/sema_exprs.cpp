@@ -2290,7 +2290,7 @@ Expr* Parser::assign(Expr* l, Expr* r, bool user) {
                 seq,
                 rt_call(
                     HookId::rt_vec_resize,
-                    {var_ref(pd, l->loc), cast(vec_size(src), long_type), int_lit(vt->base->size, long_type)},
+                    {var_ref(pd, l->loc), cast(vec_size(src), long_type), elem_size(vt->base)},
                     l->loc
                 )
             );
@@ -2338,7 +2338,7 @@ Expr* Parser::assign(Expr* l, Expr* r, bool user) {
         return comma(
             rt_call(
                 HookId::rt_vec_copy,
-                {addr_of(l), addr_of(materialize(r)), int_lit(l->ty->base->size, long_type),
+                {addr_of(l), addr_of(materialize(r)), elem_size(l->ty->base),
                  int_lit(copy_kind(l->ty->base), int_type)},
                 l->loc
             ),

@@ -1433,7 +1433,9 @@ bool Parser::build_callable_manager() {
         Expr* kill = int_lit(0, ptr(void_type), loc);
         if (!inl)
             kill = comma(
-                comma(destroy(obj(), false), rt_call(own_new_ ? "__ftl_user_delete" : "free", {var_ref(d->params[1], loc)}, loc)),
+                comma(destroy(obj(), false), own_new_ && c->align > 16
+                          ? rt_call("__ftl_cxx_free_aligned", {var_ref(d->params[1], loc), int_lit(c->align, ulong_type, loc)}, loc)
+                          : rt_call(own_new_ ? "__ftl_user_delete" : "free", {var_ref(d->params[1], loc)}, loc)),
                 int_lit(0, ptr(void_type), loc)
             );
         Expr* addr = var_ref(d->params[1], loc);

@@ -180,12 +180,12 @@ template <bool rv, class T> T* __ftl_vec_insert_obs(void* vp, long at, T* val) {
     } catch (...) {
       for (long j = 0; j < k; j++) nb[j < at ? j : j + 1].~T();
       nb[at].~T();
-      __builtin_ftl_own_new() ? __ftl_user_delete(nb) : free(nb);
+      __ftl_vfree(nb);
       throw;
     }
     for (long k = 0; k < n; k++) d[k].~T();
   }
-  __builtin_ftl_own_new() ? __ftl_user_delete(d) : free(d);
+  __ftl_vfree(d);
   v->p = (char*)nb;
   v->n = n + 1;
   v->cap = nc;
@@ -201,7 +201,7 @@ template <class T> void __ftl_vec_reloc_copy(T* d, T* s, long n, T* x) {
   } catch (...) {
     for (long j = 0; j < i; j++) d[j].~T();
     x->~T();
-    __builtin_ftl_own_new() ? __ftl_user_delete(d) : free(d);
+    __ftl_vfree(d);
     throw;
   }
   for (long k = 0; k < n; k++) s[k].~T();
@@ -226,9 +226,9 @@ template <bool End = false, class V, class It> void __ftl_insert_k(V& v, long at
       if ((long)v.capacity() >= old + k) return put(v);
       V nv;
       nv.reserve(old + (old > k ? old : k));
-      if (at) __ftl_vec_insert_copy((char*)&nv, 0, (const char*)v.data(), at, (long)sizeof(E));
+      if (at) __ftl_vec_insert_copy((char*)&nv, 0, (const char*)v.data(), at, __ftl_esz<E>);
       put(nv);
-      if (tail) __ftl_vec_insert_copy((char*)&nv, at + k, (const char*)(v.data() + at), tail, (long)sizeof(E));
+      if (tail) __ftl_vec_insert_copy((char*)&nv, at + k, (const char*)(v.data() + at), tail, __ftl_esz<E>);
       v.swap(nv);
       return;
     }
@@ -273,7 +273,7 @@ template <class V, class T> void __ftl_insert_n(V& v, long at, long n, const T& 
   if constexpr ((is_arithmetic_v<E> && !is_same_v<E, bool>) || is_pointer_v<E>) {
     long need = (long)v.size() + n;
     if (need > (long)v.capacity()) __ftl_alloc_guard(need, (long)sizeof(E));
-    E* p = (E*)__ftl_vec_insert_gap((__ftl_vec*)&v, at, n, (long)sizeof(E));
+    E* p = (E*)__ftl_vec_insert_gap((__ftl_vec*)&v, at, n, __ftl_esz<E>);
     for (long i = 0; i < n; i++) p[i] = c;
     return;
   }
@@ -306,7 +306,7 @@ template <bool End = false, class V, class It> void __ftl_insert_range(V& v, lon
       using E = remove_cvref_t<decltype(*f)>;
       if constexpr (is_pointer_v<It> && is_trivially_copyable_v<T>
                     && (is_same_v<E, T> || (is_integral_v<E> && is_integral_v<T> && sizeof(E) == sizeof(T) && !is_same_v<T, bool>))) {
-        __ftl_vec_insert_copy((char*)&v, at, (const char*)src, k, (long)sizeof(T));
+        __ftl_vec_insert_copy((char*)&v, at, (const char*)src, k, __ftl_esz<T>);
         return;
       }
       __ftl_insert_k<End>(v, at, k, f);
