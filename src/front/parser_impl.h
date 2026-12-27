@@ -3126,7 +3126,10 @@ class Parser {
     bool catchable_base(Type* base, Type* derived);
     Expr* exc_cleanup() { return exc_destroys(exc_boundary_); }
     bool no_exceptions_here() const {
-        return unit_no_exceptions && tu_count_ < unit_no_exceptions->size() ? (*unit_no_exceptions)[tu_count_] : no_exceptions;
+        // The code of a header is shared by the files that include it.
+        return no_exceptions
+            || (unit_no_exceptions && tu_count_ < unit_no_exceptions->size() && (*unit_no_exceptions)[tu_count_]
+                && in_tu_main(peek().loc()));
     }
     Expr* exc_destroys(usize from, usize to = SIZE_MAX, usize* pieces = nullptr);
     Expr* arm_cleanup(Expr* cleanup, usize mark, Expr* slot = nullptr);
