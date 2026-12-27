@@ -1611,14 +1611,17 @@ struct Preprocessor {
                             [&](const char* n, i64 v) { int_macro(n, v); });
     }
     UnorderedMap<String, Vec<Pair<u32, Macro>>> header_macro_lists[2];
-    StringSet unit_header_macros;
     void define_header_macros(const String& header) {
-        if (!unit_header_macros.insert(header).second) return;
+        // The marker works like an include guard, also for a header that a later file reuses.
+        u32 marker = interner().intern("<" + header + ">");
+        if (!open_reads.empty()) note_dep(marker, macros.contains(marker) ? "\x02" : "\x01");
+        if (macros.contains(marker)) return;
         auto [it, added] = header_macro_lists[lex_options.cxx].try_emplace(header);
         if (added) {
             macro_list = &it->second;
             header_macros([&](const char* h) { return header == h; });
             macro_list = nullptr;
+            it->second.push_back({marker, Macro{}});
         }
         for (const auto& [sym, m] : it->second) {
             unit_change(sym);
@@ -3686,7 +3689,7 @@ struct Preprocessor {
         std::ranges::fill(once, 0);
         ns_open.clear(), ns_scanned = dst->size();
         expansion_line = 0;
-        line_states.clear(), open_ifs.clear(), unit_header_macros.clear();
+        line_states.clear(), open_ifs.clear();
         unit_base_files.push_back({program_files->next_line, u.base});
         program_files->unit_lines.push_back(program_files->next_line);
         diag_set_unit_lines(&program_files->unit_lines);
