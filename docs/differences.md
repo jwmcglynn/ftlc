@@ -8,7 +8,7 @@ does not support gives one error (the few noted below throw at run time instead)
 ## Building
 
 - The output is one executable: static on Linux; on macOS and Windows it links only the system's own libraries.
-  No shared libraries; `dlopen` returns null, except with `-fdlopen` on x86-64 Linux (see its target page).
+  No shared libraries; `dlopen` returns null, except with `-fdlopen` on x86-64 and arm64 Linux (see their target pages).
 - FTLC links only what it compiles: no prebuilt `.o`, `.a` or `.so`. Put a library's sources on the command line.
 - `-f` options are a fixed list: an unknown one is an error. `-ffast-math` has no effect.
 - On Linux and Windows executables load at a fixed address (no PIE); on Linux the stack and the heap are still
