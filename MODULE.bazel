@@ -1,0 +1,5 @@
+"""Bazel rules that build existing C++ targets with FTLC: see bazel/README.md."""
+
+module(name = "ftlc")
+
+bazel_dep(name = "rules_cc", version = "0.2.29")
