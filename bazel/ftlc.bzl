@@ -16,7 +16,7 @@ _CXX = ["cc", "cpp", "cxx", "c++", "C"]
 _PREBUILT = ["o", "a", "so", "lo", "pic.o", "pic.a", "dylib"]
 
 # Flags about warnings and Clang's driver, which change nothing here
-_DROPPED = ("-W", "-Q")
+_DROPPED = ("-W", "-Q", "-pedantic", "--pedantic")
 
 FtlcInfo = provider(
     doc = "FTLC objects of a target and its dependencies.",
