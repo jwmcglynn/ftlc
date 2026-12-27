@@ -299,6 +299,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
     const Inst* saved_val(const CallSave& cs) const { return save_vals_[cs.slot - first_save_slot_]; }
     Vec<const Inst*> save_vals_;
 
+    // A function of another compiler may leave anything in the upper half of a 32-bit result.
+    static bool foreign_int(const Inst* c) {
+        if (c->ty != Ty::I32 || !c->callee) return false;
+        return (target_os_macos && c->callee->undefined)
+            || (c->callee->is_runtime && (c->callee->name == "__ftl_fnptr_raw" || c->callee->name == "__ftl_fnptr_raw_wide"));
+    }
     bool tail_call(const Inst* c) const {
         if (c->op != Op::Call || !may_tail_ || !c->block) return false;
         const Vec<Inst*>& v = c->block->insts;
@@ -308,7 +314,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         const Inst* r = v[--k];
         while (k > 0 && v[k - 1]->dead) --k;
         if (!k || v[k - 1] != c || !(r->ops.empty() || (r->ops.size() == 1 && r->ops[0] == c))) return false;
-        if (target_os_macos && c->callee && c->callee->undefined && c->ty == Ty::I32) return false;
+        if (foreign_int(c)) return false;
         u32 n[3] = {};
         for (const Inst* o : c->ops) next_arg(is_fp(o->ty), n);
         return n[2] == 0;
@@ -1616,7 +1622,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         }
         parallel(moves);
         Inst* r = next_inst(i);
-        bool host_int = target_os_macos && i->callee->undefined && i->ty == Ty::I32;
+        bool host_int = foreign_int(i);
         if (tail_call(i)) {
             epilogue(false);
             out_.calls.push_back({u32(a_.pos()), i->callee});
