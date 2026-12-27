@@ -1506,6 +1506,11 @@ bool Parser::class_unseen(Type* t) {
         || constraint_from_ < tu_start_ || class_inst_depth_ || (fn_ && fn_->inst_depth) || in_runtime() || !cxx()
         || tu_count_ >= parse_setup.unit_reads->size())
         return false;
+    if (sd->outer && sd->outer->is_struct() && sd->outer->sd && sd->def_pos > sd->outer->sd->def_pos) {
+        usize body = sd->outer->sd->def_pos;
+        while (body < sd->def_pos && toks_[body].kind != Tok::LBrace) ++body;
+        if (body < sd->def_pos && sd->def_pos < closer(body)) return class_unseen(sd->outer);
+    }
     const Vec<u32>& reads = (*parse_setup.unit_reads)[tu_count_];
     u32 read = read_of_line(toks_[sd->def_pos].loc().line);
     bool seen = read && reads_have(reads, read);

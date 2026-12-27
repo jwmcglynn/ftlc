@@ -5000,7 +5000,8 @@ usize Parser::defining_base(const TemplateDef* td) const {
 }
 
 Type* Parser::instantiate_class_new(TemplateDef* td, Vec<TArg>& args, String& key) {
-    Override in_k(in_constraint_, false);  // the instance is shared by all files
+    Override shared_k(shared_instance_, true);
+    Override in_k(in_constraint_, false);
     static const u32 make_seq_sym = interner().intern("__ftl_make_seq");
     if (td->runtime && args.size() == 2 && args[0].ty && !args[1].ty && td->name == make_seq_sym) {
         const Entry* e = std_entry(interner().intern("integer_sequence"));
@@ -7249,7 +7250,7 @@ bool Parser::eval_concept(ConceptDef* cd, Vec<TArg> args) {
     Override in_k(in_constraint_, in_constraint_ || starts_constraint());
     u32 unseen = unseen_classes_;
     // An answer of another file does not count for a class that this file does not define.
-    bool here = any_of(args, [&](const TArg& a) { return a.ty && class_unseen(a.ty); });
+    bool here = any_of(args, [&](const TArg& a) { return a.ty && unseen_class_in(a.ty, 2); });
     InstHit& hit = inst_hit(concept_hits_, inst_hash(td, args));
     if (hit.td == td && same_targs(hit.args, args)) {
         if (!here) return hit.b;
@@ -7970,6 +7971,16 @@ bool Parser::incomplete_class_in(const Type* t, int depth) {
     return false;
 }
 
+bool Parser::unseen_class_in(Type* t, int depth) {
+    while (t && (t->kind == TypeKind::Ptr || t->kind == TypeKind::Ref || t->kind == TypeKind::Array)) t = t->base;
+    if (!t || !t->is_struct() || !t->sd) return false;
+    if (class_unseen(t)) return true;
+    if (depth > 0 && t->sd->tmpl)
+        for (const auto& [sym, a] : t->sd->bindings)
+            if (unseen_class_in(a.ty, depth - 1)) return true;
+    return false;
+}
+
 bool Parser::sat_memo_key(const Vec<TArg>& args, String& key) {
     for (const TArg& a : args)
         if (a.ty && (is_dependent(a.ty) || incomplete_class_in(a.ty, 2))) return false;
@@ -7995,7 +8006,10 @@ bool Parser::check_constraints_impl(TemplateDef* td, const Vec<TArg>& args, Dedu
         if (m.why_kind == DeduceWhy::Constraint) why->param = m.why_param, why->a = m.why_a;
     };
     String key;
-    bool keep = sat_memo_key(args, key);
+    Override from(constraint_from_, in_constraint_ ? constraint_from_ : pos_);
+    Override in_k(in_constraint_, in_constraint_ || starts_constraint());
+    bool here = in_constraint_ && any_of(args, [&](const TArg& a) { return a.ty && unseen_class_in(a.ty, 2); });
+    bool keep = !here && sat_memo_key(args, key);
     if (keep)
         if (auto it = td->sat_memo.find(key); it != td->sat_memo.end()) {
             TemplateDef::SatMemo m = it->second;
@@ -8015,9 +8029,11 @@ bool Parser::check_constraints_impl(TemplateDef* td, const Vec<TArg>& args, Dedu
     Func* fn = fn_;
     usize locals_before = fn ? fn->locals.size() : 0;
     DeduceWhy w;
+    u32 unseen = unseen_classes_;
     bool ok = check_constraints_uncached(td, args, &w);
     TemplateDef::SatMemo m{ok, u8(w.kind), w.param, w.pos, w.a};
-    if (keep && access_asked_ == access_before && diag_errors() + diag_warnings() == diags_before
+    if (keep && unseen == unseen_classes_ && access_asked_ == access_before
+        && diag_errors() + diag_warnings() == diags_before
         && fn == fn_ && (fn ? fn->locals.size() : 0) == locals_before)
         td->sat_memo.emplace(std::move(key), m);
     replay(m);
