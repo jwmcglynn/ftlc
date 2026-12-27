@@ -5618,6 +5618,8 @@ Expr* Parser::gcc_builtin(StringView name, SrcLoc loc) {
     if (name == "alloca" || name == "__builtin_alloca" || name == "__builtin_alloca_with_align") {
         auto a = builtin_args(name, name.ends_with("align") ? 2 : 1, loc);
         i64 al = a.size() == 2 ? max<i64>(const_int(a[1]) / 8, 16) : 16;
+        if constexpr (target_has_stack_alloc)
+            return cast(asm_expr(AsmOp::StackAlloc, al, {cast(rvalue(a[0]), ulong_type)}, loc), ptr(void_type));
         if (fn_) fn_->uses_alloca = true;
         prog_.alloca_mark = rt(HookId::rt_alloca_mark);
         prog_.alloca_release = rt(HookId::rt_alloca_release);

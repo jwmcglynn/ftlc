@@ -58,11 +58,14 @@ u32 dbl_of(Ty t) { return t == Ty::F64 ? 1 : 0; }
 u32 log2_size(Ty t) { return u32(std::countr_zero(ty_size(t))); }
 i32 next_arg(bool fp, u32 (&n)[3]) { return n[fp] < 8 ? i32(n[fp]++) : -1 - i32(n[2]++); }
 
-const RegisterFile& a64_register_file() {
-    static const RegisterFile rf = [] {
+// The base of the frame in a function that calls alloca, which moves the stack pointer.
+constexpr u32 frame_base_reg = 19;
+
+const RegisterFile& a64_register_file(bool frame_base) {
+    auto make = [](bool frame_base) {
         RegisterFile f;
         f.order[RegisterFile::Int] = {9, 10, 11, 12, 13, 14, 8, 7, 6, 5, 4, 3, 2, 1, 0};
-        for (i8 r = 19; r <= 28; ++r) f.order[RegisterFile::Int].push_back(r);
+        for (i8 r = frame_base ? 20 : 19; r <= 28; ++r) f.order[RegisterFile::Int].push_back(r);
         for (i8 r = 16; r <= 28; ++r) f.order[RegisterFile::Float].push_back(i8(V + r));
         for (i8 r = 7; r >= 0; --r) f.order[RegisterFile::Float].push_back(i8(V + r));
         for (i8 r = 8; r <= 15; ++r) f.order[RegisterFile::Float].push_back(i8(V + r));
@@ -75,8 +78,9 @@ const RegisterFile& a64_register_file() {
             f.all_mask |= f.masks[c];
         }
         return f;
-    }();
-    return rf;
+    };
+    static const RegisterFile rf[2] = {make(false), make(true)};
+    return rf[frame_base];
 }
 
 enum class Fold : u8 { None, Remat, Fused, Address, Index, Operand, Page, Low };
@@ -90,7 +94,9 @@ class FuncGen : public FuncAlloc<FuncGen> {
    public:
     FuncGen(Function& f, const Module& m, FuncCode& out, bool optimized, bool long_branches)
         : FuncAlloc(f, false), mod_(m), out_(out), a_(out.a), optimized_(optimized), long_(long_branches) {
-        rf_ = &a64_register_file();
+        for (const Inst* i : insts_of(f))
+            if (is_asm(i, AsmOp::StackAlloc)) base_ = frame_base_reg;
+        rf_ = &a64_register_file(stack_alloc());
     }
 
     bool out_of_range = false;
@@ -127,7 +133,9 @@ class FuncGen : public FuncAlloc<FuncGen> {
     Vec<usize> block_pos_;
     Vec<i64> alloca_off_;
     i64 spill_off_ = 0, slot_ = 8;
-    u64 upper_ = 0, lower_ = 0;
+    u64 upper_ = 0, lower_ = 0, out_area_ = 0;
+    u32 base_ = SP;
+    bool stack_alloc() const { return base_ != SP; }
     u32 align_ = 16;
     bool frame_ = false, record_ = true;
     bool may_tail_ = false;
@@ -326,11 +334,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
         for (Inst* i : insts_of(f_)) {
             if (i->dead) continue;
             auto tls = [&](const Inst* g) { return tls_global(g); };
-            if (is_asm(i, AsmOp::ReturnAddr) || is_asm(i, AsmOp::FrameAddr) || tls(i) || any_of(i->ops, tls))
+            if (is_asm(i, AsmOp::ReturnAddr) || is_asm(i, AsmOp::FrameAddr) || is_asm(i, AsmOp::StackAlloc)
+                || tls(i) || any_of(i->ops, tls))
                 needs_fp_ = true;
             if (i->op == Op::Alloca) align_ = max(align_, i->align()), alloca = true;
         }
-        may_tail_ = !alloca && !f_.calls_setjmp;
+        may_tail_ = !alloca && !stack_alloc() && !f_.calls_setjmp;
         u32 n[3] = {};
         for (Ty t : f_.params) next_arg(is_fp(t), n);
         stack_params_ = n[2] > 0;
@@ -756,12 +765,13 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 out_area = max<u64>(out_area, 8 * n[2]);
             }
         }
+        if (stack_alloc()) used_mask_ |= RegMask{1} << base_;
         for (u32 r = 19; r <= 28; ++r)
             if (used_mask_ >> r & 1) saved_int_.push_back(r);
         for (u32 r = 8; r <= 15; ++r)
             if (used_mask_ >> (V + r) & 1) saved_fp_.push_back(r);
         u64 saved = 16 * ((saved_int_.size() + 1) / 2 + (saved_fp_.size() + 1) / 2);
-        out_area = (out_area + 15) & ~u64{15};
+        out_area = out_area_ = (out_area + 15) & ~u64{15};
         record_ = has_call_ || needs_fp_ || stack_params_ || align_ > 16;
         u64 rec = record_ ? 16 : 0;
         u64 base = align_ > 16 ? out_area : out_area + rec + saved, off = 0;
@@ -834,13 +844,14 @@ class FuncGen : public FuncAlloc<FuncGen> {
             a_.ins(logic_imm(Logic::And, 1, S1, S1, u32(bitmask_imm(~(u64{align_} - 1), 1))));
             a_.ins(mov_sp(SP, S1));
         }
+        if (stack_alloc()) a_.ins(mov_sp(base_, SP));
     }
     void epilogue(bool ret_too = true) {
         if (framed_ && !record_) {
             save_regs(true);
             add_off(SP, SP, upper_);
         } else if (framed_) {
-            if (lower_) a_.ins(mov_sp(SP, FP));
+            if (lower_ || stack_alloc()) a_.ins(mov_sp(SP, FP));
             save_regs(true);
             if (upper_ <= 504) {
                 a_.ins(ldstp(true, false, 1, FP, LR, SP, i32(upper_)));
@@ -896,7 +907,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     }
     void remat(const Inst* v, u32 r) {
         switch (v->op) {
-            case Op::Alloca: return add_off(r, SP, u64(alloca_off_[v->id]));
+            case Op::Alloca: return add_off(r, base_, u64(alloca_off_[v->id]));
             case Op::Const: return a_.mov_imm(sf_of(v->ty), r, u64(v->imm));
             case Op::FConst: return a_.mov_imm(1, r, fp_bits(v->fimm, v->ty == Ty::F32));
             case Op::StrAddr: return data_addr(r, i32(v->imm), true);
@@ -932,7 +943,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         }
         if (l >= 0) return u32(l);
         if (!is_slot(l)) fatal("internal: a64: %%%d (%s) has no location in %s", v->id, op_name(v->op), codegen_fn);
-        mem_access(3, 1, false, scratch, SP, slot_off(l));
+        mem_access(3, 1, false, scratch, base_, slot_off(l));
         return scratch;
     }
     u32 Rn(const Inst* v, u32 scratch) {
@@ -945,7 +956,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         i32 l = loc_of(v);
         if (l >= V) return u32(l - V);
         if (is_slot(l)) {
-            mem_access(is_vec_ty(v->ty) ? 4 : 3, 1, true, scratch, SP, slot_off(l));
+            mem_access(is_vec_ty(v->ty) ? 4 : 3, 1, true, scratch, base_, slot_off(l));
             return scratch;
         }
         a_.ins(fmov_from_gpr(1, scratch, R(v, S2)));
@@ -957,7 +968,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         return l >= 0 ? u32(l) : scratch;
     }
     void done(const Inst* i, u32 r) {
-        if (is_slot(loc_[i->id])) mem_access(is_vec_ty(i->ty) ? 4 : 3, 0, in_v(i->ty), r, SP, slot_off(loc_[i->id]));
+        if (is_slot(loc_[i->id])) mem_access(is_vec_ty(i->ty) ? 4 : 3, 0, in_v(i->ty), r, base_, slot_off(loc_[i->id]));
     }
     bool live(const Inst* i) const { return loc_[i->id] != no_loc; }
     u32 made(const Inst* v, u32 scratch) {
@@ -971,8 +982,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
         if (is_vec_ty(val->ty)) {
             if (dst >= V && src >= V) return a_.ins(vmov(u32(dst - V), u32(src - V)));
             u32 r = u32(dst >= V ? dst - V : src >= V ? src - V : FS2);
-            if (src < V) mem_access(4, 1, true, r, SP, slot_off(src));
-            if (dst < V) mem_access(4, 0, true, r, SP, slot_off(dst));
+            if (src < V) mem_access(4, 1, true, r, base_, slot_off(src));
+            if (dst < V) mem_access(4, 0, true, r, base_, slot_off(dst));
             return;
         }
         if (dst >= 0) {
@@ -980,7 +991,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 if (dst >= V) a_.ins(fmov_from_gpr(1, u32(dst - V), made(val, S1)));
                 else remat(val, u32(dst));
             } else if (is_slot(src)) {
-                mem_access(3, 1, dst >= V, u32(dst >= V ? dst - V : dst), SP, slot_off(src));
+                mem_access(3, 1, dst >= V, u32(dst >= V ? dst - V : dst), base_, slot_off(src));
             } else if (dst >= V && src >= V) {
                 a_.ins(fp_unary(FpUnary::Mov, 1, u32(dst - V), u32(src - V)));
             } else if (dst >= V) {
@@ -995,10 +1006,10 @@ class FuncGen : public FuncAlloc<FuncGen> {
         u32 r = S1;
         bool vr = false;
         if (src == no_loc) r = made(val, S1);
-        else if (is_slot(src)) mem_access(3, 1, false, S1, SP, slot_off(src));
+        else if (is_slot(src)) mem_access(3, 1, false, S1, base_, slot_off(src));
         else if (src >= V) r = u32(src - V), vr = true;
         else r = u32(src);
-        mem_access(3, 0, vr, r, SP, slot_off(dst));
+        mem_access(3, 0, vr, r, base_, slot_off(dst));
     }
     void parallel(Vec<PMove>& moves) {
         sequence_moves(
@@ -1297,14 +1308,14 @@ class FuncGen : public FuncAlloc<FuncGen> {
             r.post = add->ops[1]->imm;
             return r;
         }
-        if (skip_[a->id] == Fold::Remat && a->op == Op::Alloca) return {SP, alloca_off_[a->id]};
+        if (skip_[a->id] == Fold::Remat && a->op == Op::Alloca) return {base_, alloca_off_[a->id]};
         if (paged(a)) return page(a, 0);
         if (skip_[a->id] != Fold::Address) return {Rn(a, S1)};
         Inst* base = a->ops[0];
         Inst* x = a->ops[1];
         bool konst = x->op == Op::Const && skip_[x->id] == Fold::Remat;
         if (konst && paged(base)) return page(base, x->imm);
-        Addr r = base->op == Op::Alloca && skip_[base->id] == Fold::Remat ? Addr{SP, alloca_off_[base->id]} : Addr{Rn(base, S1)};
+        Addr r = base->op == Op::Alloca && skip_[base->id] == Fold::Remat ? Addr{base_, alloca_off_[base->id]} : Addr{Rn(base, S1)};
         if (konst) {
             r.off += x->imm;
             return r;
@@ -1495,7 +1506,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         bool down = oj < oi;
         u32 base;
         i64 off = down ? oj : oi;
-        if (bi->op == Op::Alloca && skip_[bi->id] == Fold::Remat) base = SP, off += alloca_off_[bi->id];
+        if (bi->op == Op::Alloca && skip_[bi->id] == Fold::Remat) base = base_, off += alloca_off_[bi->id];
         else if (i32 l = loc_of(bi); l >= 0 && l < V) base = u32(l);
         else return false;
         if (off % w || off < -64 * w || off > 62 * w || (load && (ri == i32(base) || rj == i32(base))))
@@ -1641,6 +1652,25 @@ class FuncGen : public FuncAlloc<FuncGen> {
         restore_after_call(i);
     }
 
+    // Takes X0 bytes from the stack, above the area for arguments of calls, and gives their address in X0. Each page is
+    // touched in turn, so that a stack overflow reaches the guard page.
+    void take_stack(u32 align) {
+        add_off(S1, SP, out_area_);
+        a_.ins(sub_reg(1, X0, S1, X0));
+        a_.ins(logic_imm(Logic::And, 1, X0, X0, u32(bitmask_imm(~(u64{align} - 1), 1))));
+        a_.mov_imm(1, S2, out_area_);
+        a_.ins(sub_reg(1, S2, X0, S2));
+        a_.ins(mov_sp(S1, SP));
+        a_.ins(sub_reg(1, S1, S1, S2));
+        a_.ins(cmp_imm(1, S1, 1) | 1u << 22);
+        a_.ins(b_cond(LS, 16));
+        a_.ins(sub_imm(1, SP, SP, 1, 1));
+        a_.ins(ldst_uimm(3, 0, false, ZR, SP, 0));
+        a_.ins(b(-24));
+        a_.ins(mov_sp(SP, S2));
+        a_.ins(ldst_uimm(3, 1, false, ZR, SP, 0));
+    }
+
     void asm_op(Inst* i) {
         AsmOp k = asm_kind(i);
         i64 arg = asm_arg(i);
@@ -1673,6 +1703,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             case AsmOp::Mfence:
             case AsmOp::Barrier: a_.ins(dmb_ish()); break;
             case AsmOp::FrameAddr: a_.ins(mov_sp(X0, FP)); break;
+            case AsmOp::StackAlloc: take_stack(u32(arg)); break;
             case AsmOp::ThreadPtr: target_os_macos ? thread_ptr(X0, S1) : a_.ins(mrs_tpidr(X0)); break;
             case AsmOp::ReturnAddr: a_.ins(ldst_uimm(3, 1, false, X0, FP, 8)); break;
             case AsmOp::AtomicLoad: a_.ins(plain ? ldst_uimm(size, 1, false, X0, 1, 0) : ldar(size, X0, 1)); break;
@@ -2065,7 +2096,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             i32 l = loc_[arg->id];
             u32 r = l >= V ? u32(l - V) : l >= 0 ? u32(l) : S0;
             mem_access(3, 1, l >= V, r, FP, i64(upper_) + 8 * k);
-            if (l < 0) mem_access(3, 0, false, S0, SP, slot_off(l));
+            if (l < 0) mem_access(3, 0, false, S0, base_, slot_off(l));
         }
     }
 
