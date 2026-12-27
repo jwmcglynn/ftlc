@@ -3083,12 +3083,13 @@ class Parser {
     bool fn_seen_here(Func* f, u32 sym, SrcLoc loc);
     bool view_hides(const void* p, bool enums = false) const;
     u32 unseen_classes_ = 0;
-    bool in_constraint_ = false;
+    bool in_constraint_ = false, shared_instance_ = false;
     usize constraint_from_ = 0;
     UnorderedMap<const StructDef*, Vec<Pair<u32, u32>>> class_copies_;
     void class_copy(StructDef* sd);
-    bool starts_constraint() const { return !class_inst_depth_ && !(fn_ && fn_->inst_depth); }
+    bool starts_constraint() const { return !shared_instance_ && !class_inst_depth_ && !(fn_ && fn_->inst_depth); }
     bool class_unseen(Type* t);
+    bool unseen_class_in(Type* t, int depth);
     bool fn_hidden(Func* f) { return f->view_kept && fn_view_hides(f); }
     bool fn_view_hides(Func* f);
     static const void* ns_view_key(u64 id) { return reinterpret_cast<const void*>(uptr(id) * 2 + 1); }
