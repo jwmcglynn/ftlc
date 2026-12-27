@@ -87,6 +87,20 @@ struct WpArgs {
     bool source_dep_target = false;
 };
 
+// `path` relative to the current directory if it lies below it, also when it is spelled through a symbolic link. A path
+// that is relative already stays: what it points to may lie elsewhere, as in a build system's sandbox.
+String path_from_here(const String& path) {
+    static const String cwd = Ftl::current_dir();
+    if (path.empty() || path[0] != '/' || cwd.size() < 2) return path;
+    for (const String& p : {path, canonical_path(path)})
+        if (p.starts_with(cwd) && (p.size() == cwd.size() || p[cwd.size()] == '/')) {
+            usize k = cwd.size();
+            while (k < p.size() && p[k] == '/') ++k;
+            return k < p.size() ? p.substr(k) : ".";
+        }
+    return path;
+}
+
 void response_args(const char* a, Vec<char*>& out, int depth) {
     String text;
     if (a[0] == '@' && a[1] && depth < 16) {
@@ -1335,6 +1349,17 @@ Options parse_args(int argc, char** argv) {
     if (o.link.unsigned_char != !Ftl::arch_info.char_signed)
         o.predefs = (o.link.unsigned_char ? "#define __CHAR_UNSIGNED__ 1\n" : "#undef __CHAR_UNSIGNED__\n") + o.predefs;
     if (o.link.no_exceptions) o.predefs.insert(0, "#undef __cpp_exceptions\n#undef __EXCEPTIONS\n");
+    if (o.relative_paths) {
+        for (String& d : o.include_dirs) d = path_from_here(d);
+        // "./": a file of the current directory, not one to look for in the include directories
+        const String key = "#include \"/";
+        for (usize at = 0; (at = o.predefs.find(key, at)) != String::npos; ++at) {
+            usize from = at + key.size() - 1, to = o.predefs.find("\"\n", from);
+            if (to == String::npos || (at && o.predefs[at - 1] != '\n')) continue;
+            if (String rel = path_from_here(o.predefs.substr(from, to - from)); rel[0] != '/')
+                o.predefs.replace(from, to - from, "./" + rel);
+        }
+    }
     return o;
 }
 
@@ -2013,9 +2038,7 @@ String asm_preprocess(const Options& opt, const char* path, StringView text, boo
 // How an object names a file for the later link: by its real path, or with -ffile-compilation-dir=. relative to the
 // current directory, so that the object is the same in every directory and the link may run in another one.
 String recorded_path(const Options& opt, const String& path) {
-    if (!opt.relative_paths) return canonical_path(path);
-    static const String cwd = Ftl::current_dir() + "/";
-    return cwd.size() > 1 && path.starts_with(cwd) ? path.substr(cwd.size()) : path;
+    return opt.relative_paths ? path_from_here(path) : canonical_path(path);
 }
 
 Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* dirs = nullptr, usize k = 0) {
@@ -2280,18 +2303,21 @@ String take_forced_includes(String& predefs) {
     predefs = std::move(rest);
     return forced;
 }
-void resolve_forced(String& forced, IncludeFiles& inc, bool cxx) {
+void resolve_forced(String& forced, IncludeFiles& inc, bool cxx, bool relative) {
     for (usize q = 0; (q = forced.find('"', q)) != String::npos;) {
         usize e = forced.find('"', ++q);
-        String name = forced.substr(q, e - q), found = inc.resolve_include(name, false, "");
+        String name = forced.substr(q, e - q), found;
         struct stat st;
+        if (relative && name.starts_with("./") && stat(name.c_str(), &st) == 0 && S_ISREG(st.st_mode)) found = name.substr(2);
+        else found = inc.resolve_include(name, false, "");
         if (found.empty() && Ftl::builtin_header(name, cxx)) {
             q = forced.find('\n', e) + 1;
             continue;
         }
         if (found.empty() || stat(found.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
             Ftl::fatal("-include: '%s' file not found", name.c_str());
-        found = canonical_path(found);
+        found = relative ? path_from_here(found) : canonical_path(found);
+        if (found[0] != '/') found.insert(0, 1, from_current_dir);
         forced.replace(q, e - q, found);
         q = forced.find('\n', q) + 1;
     }
@@ -2312,7 +2338,7 @@ bool pull_units(const Vec<Unit>& units, IncludePlan& plan, Vec<u8>& main_lines) 
         if (s == plan.searches.size()) plan.searches.push_back(std::move(search)), plan.search_cxx.push_back(u.cxx);
         String forced = take_forced_includes(own[k]);
         IncludeFiles inc{u.include_dirs, u.quote_count};
-        resolve_forced(forced, inc, u.cxx);
+        resolve_forced(forced, inc, u.cxx, u.path[0] != '/');
         own[k] += forced;
         String target = isa_predefs(pragma_target_isa(u.src, u.isa));
         auto t = std::ranges::find(targets, target);
@@ -2933,7 +2959,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         if (macros) opt.predefs = all_intrinsic_macros() + opt.predefs;
         deferred = macros;
         String forced = take_forced_includes(opt.predefs);
-        resolve_forced(forced, inc, cxx);
+        resolve_forced(forced, inc, cxx, opt.relative_paths);
         if (!opt.predefs.empty() || !opt.include_dirs.empty() || has_quoted_include(src, offsets)
             || !forced.empty()) {
             plan.search_cxx = {cxx};
