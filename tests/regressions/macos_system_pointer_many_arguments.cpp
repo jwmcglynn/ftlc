@@ -24,6 +24,12 @@ extern "C" __attribute__((used, export_name("ftl_test_small"))) long small(void*
     ++calls;
     return (a ? 1 : 0) + b + c + d + e + f + g + h + (w0 & 255) * 100 + int(w0 >> 32) * 1000l + short(w1) * 7 + (signed char)(w1 >> 16) * 3 + w2 * 11 + (w3 & 255) * 13;
 }
+// stack words: char16_t, enum | reference | bool; the floating-point arguments between them use registers
+enum class Tone : unsigned char { Low = 3, High = 200 };
+extern "C" __attribute__((used, export_name("ftl_test_kinds"))) double kinds(long a, long b, long c, long d, long e, long f, long g, long h, double x, double y, long w0, long* w1, long w2) {
+    ++calls;
+    return a + b + c + d + e + f + g + h + x * 2 + y * 4 + (w0 & 0xffff) + ((w0 >> 16) & 255) * 1000 + *w1 + (w2 & 255) * 7;
+}
 // what a library may do: only the low half of the register is the result
 extern "C" __attribute__((used, export_name("ftl_test_low"))) long low(unsigned long v) { return ++calls, long(v); }
 __attribute__((noinline)) unsigned tail(unsigned (*p)(unsigned long), unsigned long v) { return p(v); }
@@ -34,9 +40,11 @@ int main() {
     if (find<double (*)(void*, long, double, double, double, double, long, long, long, int)>("ftl_test_mixed")(&calls, 2, 1, 2, 3, 4, 3, 4, 5, 6) != 43231) return 3;
     if (find<long (*)(long, int)>("ftl_test_int")(1, -2) != -199999) return 5;
     if (find<long (*)(void*, long, long, long, long, long, long, long, bool, int, short, signed char, long, bool)>("ftl_test_small")(&calls, 1, 1, 1, 1, 1, 1, 1, true, -5, -6, -7, 8, true) != 8 + 100 - 5000 - 42 - 21 + 88 + 13) return 6;
+    long seen = 50;
+    if (find<double (*)(long, long, long, long, long, long, long, long, char16_t, double, Tone, long&, double, bool)>("ftl_test_kinds")(1, 1, 1, 1, 1, 1, 1, 1, u'A', 0.5, Tone::High, seen, 0.25, true) != 8 + 1 + 1 + 65 + 200000 + 50 + 7) return 8;
     auto half = find<unsigned (*)(unsigned long)>("ftl_test_low");
     unsigned long r = half(0x100000005ul + (calls > 99)), t = tail(half, 0x100000006ul + (calls > 99));
     if (r != 5 || t != 6) return 7;
-    return calls == 6 ? 0 : 4;
+    return calls == 7 ? 0 : 4;
 }
 #endif
