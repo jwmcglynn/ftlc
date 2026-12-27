@@ -5053,6 +5053,7 @@ usize Parser::defining_base(const TemplateDef* td) const {
 }
 
 Type* Parser::instantiate_class_new(TemplateDef* td, Vec<TArg>& args, String& key) {
+    Override in_k(in_constraint_, false);  // the instance is shared by all files
     static const u32 make_seq_sym = interner().intern("__ftl_make_seq");
     if (td->runtime && args.size() == 2 && args[0].ty && !args[1].ty && td->name == make_seq_sym) {
         const Entry* e = std_entry(interner().intern("integer_sequence"));
@@ -7269,28 +7270,9 @@ ConceptDef* Parser::concept_named(u32 sym, usize k) const {
     return best;
 }
 
-bool Parser::eval_concept(ConceptDef* cd, Vec<TArg> args) {
-    if (!cd) return true;
+bool Parser::concept_holds(ConceptDef* cd, const Vec<TArg>& args) {
     TemplateDef* td = cd->td;
-    collapse_pack(td, args);
-    InstHit& hit = inst_hit(concept_hits_, inst_hash(td, args));
-    if (hit.td == td && same_targs(hit.args, args)) return hit.b;
-    String key = std::to_string(reinterpret_cast<uintptr_t>(td)) + ":" + targ_key(args);
-    auto [c, fresh] = concept_cache_.try_emplace(std::move(key), 2);
-    if (!fresh) {
-        if (c->second == 2 && !td->runtime) {
-            if (sfinae_) sfinae_fail_ = true;
-            return false;
-        }
-        return c->second;
-    }
-    ConceptDef* post = nullptr;
-    Type* tag = nullptr;
-    if (lib_redirects_) [[unlikely]] post = concept_redirect(td, cd, args, tag);
-    u8& slot = c->second;
-    const String& kept_key = c->first;
-    u32 unseen = unseen_classes_;
-    bool r = softly([&] {
+    return softly([&] {
         push_floor_scope();
         Type* sv_cls = cur_class_;
         Var* sv_this = this_var_;
@@ -7310,6 +7292,39 @@ bool Parser::eval_concept(ConceptDef* cd, Vec<TArg> args) {
         pop_scope();
         return ok;
     });
+}
+
+bool Parser::eval_concept(ConceptDef* cd, Vec<TArg> args) {
+    if (!cd) return true;
+    TemplateDef* td = cd->td;
+    collapse_pack(td, args);
+    Override from(constraint_from_, in_constraint_ ? constraint_from_ : pos_);
+    Override in_k(in_constraint_, in_constraint_ || starts_constraint());
+    u32 unseen = unseen_classes_;
+    // An answer of another file does not count for a class that this file does not define.
+    bool here = any_of(args, [&](const TArg& a) { return a.ty && class_unseen(a.ty); });
+    InstHit& hit = inst_hit(concept_hits_, inst_hash(td, args));
+    if (hit.td == td && same_targs(hit.args, args)) {
+        if (!here) return hit.b;
+        hit.td = nullptr;
+    }
+    String key = std::to_string(reinterpret_cast<uintptr_t>(td)) + ":" + targ_key(args);
+    if (here)
+        if (auto old = concept_cache_.find(key); old != concept_cache_.end() && old->second != 2) concept_cache_.erase(old);
+    auto [c, fresh] = concept_cache_.try_emplace(std::move(key), 2);
+    if (!fresh) {
+        if (c->second == 2 && !td->runtime) {
+            if (sfinae_) sfinae_fail_ = true;
+            return false;
+        }
+        return c->second;
+    }
+    ConceptDef* post = nullptr;
+    Type* tag = nullptr;
+    if (lib_redirects_) [[unlikely]] post = concept_redirect(td, cd, args, tag);
+    u8& slot = c->second;
+    const String& kept_key = c->first;
+    bool r = concept_holds(cd, args);
     if (post && r) [[unlikely]] {
         Vec<TArg> on{TArg{Types::unqual(args[0].ty->kind == TypeKind::Ref ? Types::pointee(args[0].ty) : args[0].ty)}};
         if (tag) on.push_back(TArg{tag});
@@ -7389,6 +7404,8 @@ bool Parser::type_constraint(TArg first) {
 }
 
 Expr* Parser::requires_expr(SrcLoc loc) {
+    Override from(constraint_from_, in_constraint_ ? constraint_from_ : pos_);
+    Override in_k(in_constraint_, in_constraint_ || starts_constraint());
     next();
     push_scope();
     Func* sv_fn = fn_;
