@@ -76,11 +76,13 @@ def _substitute(ctx, text, targets):
     return text
 
 def _expand(ctx, flags, targets, split = True):
+    """Expands and splits flags. A flag that is one variable is split in any case, as in cc_library."""
     out = []
     for flag in flags:
         # "$$" is a "$" that starts no variable
+        variable = flag.startswith("$(") and flag.endswith(")")
         flag = "$".join([_substitute(ctx, part, targets) for part in flag.split("$$")])
-        out += _tokens(flag) if split else [flag]
+        out += _tokens(flag) if split or variable else [flag]
     return out
 
 def _escaped(flag):
@@ -167,8 +169,8 @@ def _compile(target, ctx, deps):
     cpp = ctx.fragments.cpp
     split = "no_copts_tokenization" not in ctx.features + getattr(attr, "features", [])
     copts = _expand(ctx, getattr(attr, "copts", []), location_targets, split = split)
-    c_flags = cpp.copts + cpp.conlyopts + copts + _expand(ctx, getattr(attr, "conlyopts", []), location_targets)
-    cxx_flags = cpp.copts + cpp.cxxopts + copts + _expand(ctx, getattr(attr, "cxxopts", []), location_targets)
+    c_flags = cpp.copts + cpp.conlyopts + copts + _expand(ctx, getattr(attr, "conlyopts", []), location_targets, split = split)
+    cxx_flags = cpp.copts + cpp.cxxopts + copts + _expand(ctx, getattr(attr, "cxxopts", []), location_targets, split = split)
     objects = []
     for source in sources:
         # a path that keeps sources of the same name apart
