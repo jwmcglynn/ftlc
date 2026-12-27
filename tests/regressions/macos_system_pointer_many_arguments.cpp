@@ -19,12 +19,24 @@ extern "C" __attribute__((used, export_name("ftl_test_mixed"))) double mixed(voi
 }
 // at -O3 an exported function used an int or bool parameter before converting it
 extern "C" __attribute__((used, export_name("ftl_test_int"))) long with_int(long a, int f) { return a + 100000 * f; }
+// small arguments after the eighth share stack words: bool, int | short, signed char | long | bool
+extern "C" __attribute__((used, export_name("ftl_test_small"))) long small(void* a, long b, long c, long d, long e, long f, long g, long h, long w0, long w1, long w2, long w3) {
+    ++calls;
+    return (a ? 1 : 0) + b + c + d + e + f + g + h + (w0 & 255) * 100 + int(w0 >> 32) * 1000l + short(w1) * 7 + (signed char)(w1 >> 16) * 3 + w2 * 11 + (w3 & 255) * 13;
+}
+// what a library may do: only the low half of the register is the result
+extern "C" __attribute__((used, export_name("ftl_test_low"))) long low(unsigned long v) { return ++calls, long(v); }
+__attribute__((noinline)) unsigned tail(unsigned (*p)(unsigned long), unsigned long v) { return p(v); }
 template <class F> F find(const char* name) { return reinterpret_cast<F>(system_dlsym((void*)-2, name)); }
 int main() {
     if (find<long (*)(long, long, long, long, long, bool)>("ftl_test_six")(1, 2, 3, 4, 5, true) != 154321) return 1;
     if (find<long (*)(long, long, long, long, long, long, long, long, long, long)>("ftl_test_ten")(1, 2, 3, 4, 5, 6, 7, 8, 9, 10) != 385) return 2;
     if (find<double (*)(void*, long, double, double, double, double, long, long, long, int)>("ftl_test_mixed")(&calls, 2, 1, 2, 3, 4, 3, 4, 5, 6) != 43231) return 3;
     if (find<long (*)(long, int)>("ftl_test_int")(1, -2) != -199999) return 5;
-    return calls == 3 ? 0 : 4;
+    if (find<long (*)(void*, long, long, long, long, long, long, long, bool, int, short, signed char, long, bool)>("ftl_test_small")(&calls, 1, 1, 1, 1, 1, 1, 1, true, -5, -6, -7, 8, true) != 8 + 100 - 5000 - 42 - 21 + 88 + 13) return 6;
+    auto half = find<unsigned (*)(unsigned long)>("ftl_test_low");
+    unsigned long r = half(0x100000005ul + (calls > 99)), t = tail(half, 0x100000006ul + (calls > 99));
+    if (r != 5 || t != 6) return 7;
+    return calls == 6 ? 0 : 4;
 }
 #endif

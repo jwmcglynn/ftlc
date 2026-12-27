@@ -903,3 +903,8 @@ int sysctl(int* mib, unsigned words, void* old, unsigned long* n, void* v, unsig
 int sysctlbyname(const char* name, void* old, unsigned long* n, void* v, unsigned long vn) {
   return (int)__ftl_sysret(__ftl_mac_ret(__darwin_sysctlbyname(name, old, n, v, vn)));
 }
+__attribute__((noinline, cold)) void __ftl_dl_bad_call(void) {
+  static const char s[] = "ftlc: a call through a function pointer of a type that FTLC cannot pass to a system library\n";
+  __darwin_write(2, (void*)s, sizeof s - 1);
+  abort();
+}
