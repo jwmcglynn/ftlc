@@ -247,7 +247,8 @@ static constexpr HeaderInt arch_header_ints[] = {{"FE_INVALID", 1}, {"FE_DIVBYZE
     {"SYS_epoll_ctl", 233}, {"SYS_tgkill", 234}, {"SYS_openat", 257}, {"SYS_newfstatat", 262},
     {"SYS_epoll_pwait", 281}, {"SYS_accept4", 288}, {"SYS_eventfd2", 290}, {"SYS_epoll_create1", 291},
     {"SYS_pipe2", 293}, {"SYS_prlimit64", 302}, {"SYS_getrandom", 318}, {"__NR_getrandom", 318},
-    {"SYS_memfd_create", 319}, {"SYS_statx", 332}, {"SYS_io_uring_setup", 425}, {"SYS_io_uring_enter", 426},
+    {"SYS_memfd_create", 319}, {"SYS_copy_file_range", 326}, {"__NR_copy_file_range", 326},
+    {"SYS_statx", 332}, {"SYS_io_uring_setup", 425}, {"SYS_io_uring_enter", 426},
     {"SYS_io_uring_register", 427}, {"SYS_close_range", 436}, {"SYS_ioprio_set", 251}, {"SYS_ioprio_get", 252},
     {"SYS_epoll_pwait2", 441}, {"O_DIRECTORY", 0200000}, {"O_NOFOLLOW", 0400000}, {"O_DIRECT", 040000},
     {"SYS_pidfd_open", 434}, {"O_TMPFILE", 020200000}, {"SYS_sched_setaffinity", 203}, {"__NR_sched_setaffinity", 203},
@@ -274,7 +275,8 @@ static constexpr HeaderInt arch_header_ints[] = {{"FE_INVALID", 1}, {"FE_DIVBYZE
     {"SYS_getdents64", 61}, {"SYS_clock_gettime", 113}, {"SYS_clock_nanosleep", 115}, {"SYS_exit_group", 94},
     {"SYS_epoll_ctl", 21}, {"SYS_tgkill", 131}, {"SYS_openat", 56}, {"SYS_newfstatat", 79}, {"SYS_epoll_pwait", 22},
     {"SYS_accept4", 242}, {"SYS_eventfd2", 19}, {"SYS_epoll_create1", 20}, {"SYS_pipe2", 59}, {"SYS_prlimit64", 261},
-    {"SYS_getrandom", 278}, {"__NR_getrandom", 278}, {"SYS_memfd_create", 279}, {"SYS_statx", 291},
+    {"SYS_getrandom", 278}, {"__NR_getrandom", 278}, {"SYS_memfd_create", 279}, {"SYS_copy_file_range", 285}, {"__NR_copy_file_range", 285},
+    {"SYS_statx", 291},
     {"SYS_io_uring_setup", 425}, {"SYS_io_uring_enter", 426}, {"SYS_io_uring_register", 427}, {"SYS_close_range", 436},
     {"SYS_ioprio_set", 30}, {"SYS_ioprio_get", 31}, {"SYS_epoll_pwait2", 441}, {"O_DIRECTORY", 040000},
     {"O_NOFOLLOW", 0100000}, {"O_DIRECT", 0200000}, {"SYS_pidfd_open", 434}, {"O_TMPFILE", 020040000},
@@ -323,7 +325,7 @@ static bool known_system_header(StringView name) {
 #if defined(FTL_OS_MACOS)
 static bool linux_header(StringView n) {
     static const StringView names =
-        " sys/epoll.h sys/eventfd.h sys/inotify.h sys/prctl.h sys/signalfd.h sys/timerfd.h sys/sysinfo.h sys/vfs.h"
+        " sys/epoll.h sys/eventfd.h sys/inotify.h sys/prctl.h sys/personality.h sys/signalfd.h sys/timerfd.h sys/sysinfo.h sys/vfs.h"
         " sys/syscall.h syscall.h mqueue.h sys/auxv.h sys/ipc.h sys/shm.h sys/sem.h sys/msg.h ";
     return n.starts_with("linux/") || listed_word(names, n);
 }
