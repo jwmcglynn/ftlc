@@ -2076,7 +2076,7 @@ void put_field(String& out, const char* key, StringView v) {
 }
 
 String serialize_unit(const Unit& u) {
-    String out = "ftlc-unit 1\n";
+    String out = "ftlc-unit 2\n";
     put_field(out, "path", u.path);
     if (!u.shown.empty() && u.shown != u.path) put_field(out, "file", u.shown);
     put_field(out, "target", u.target);
@@ -2105,7 +2105,7 @@ String serialize_unit(const Unit& u) {
 }
 
 bool deserialize_unit(StringView in, Unit& u) {
-    if (!in.starts_with("ftlc-unit 1\n")) return false;
+    if (!in.starts_with("ftlc-unit 2\n")) return false;
     u.target = "x64-linux";
     in.remove_prefix(12);
     while (!in.empty()) {
@@ -2168,7 +2168,7 @@ void link_summary(const Ftl::Program& prog, bool cxx, Unit& u) {
             if (usize pos = n.rfind("::"); pos != StringView::npos) n.remove_prefix(pos + 2);
         String& names = def ? u.defs : u.undefs;
         if (!cxx || f->c_linkage || f->extern_c || n == "main") add(names, n);
-        else add(names, Ftl::Types::signature(f));
+        else add(names, Ftl::link_key(f));
     }
     for (const Ftl::Var* g : prog.globals)
         if (!g->weak_undef) add(g->undefined ? u.undefs : u.defs, Ftl::interner().name(g->name));
@@ -2178,6 +2178,9 @@ void link_summary(const Ftl::Program& prog, bool cxx, Unit& u) {
 void lines(StringView t, auto&& each) {
     for (usize a = 0, b; a < t.size(); a = b + 1) b = min(t.find('\n', a), t.size()), each(t.substr(a, b - a));
 }
+
+// The part of a link key that names the function, without its parameters
+StringView function_of(StringView key) { return key.substr(0, key.find('\t')); }
 
 void select_members(Vec<Unit>& units) {
     if (none_of(units, &Unit::member)
@@ -2195,8 +2198,17 @@ void select_members(Vec<Unit>& units) {
     for (usize k = 0; k < units.size(); ++k)
         if (!units[k].member) take(k);
     if (!defined.contains("main")) wanted.insert("main");
-    for (const String& w : link_want)
-        if (!defined.contains(w)) wanted.insert(w);
+    for (const String& w : link_want) {
+        if (w[0] != '*') {
+            if (!defined.contains(w)) wanted.insert(w);
+            continue;
+        }
+        for (usize k = 0; k < units.size(); ++k) {
+            bool same = false;
+            if (!taken[k]) lines(units[k].defs, [&](StringView n) { same |= function_of(n) == StringView(w).substr(1); });
+            if (same) take(k);
+        }
+    }
     for (bool more = true; more;) {
         more = false;
         for (usize k = 0; k < units.size(); ++k) {
@@ -2231,6 +2243,8 @@ void read_objects(const char* path, Vec<Unit>& units, bool runtime = false) {
             if (foreign.empty()) foreign = what;
             return;
         }
+        if (StringView s = Ftl::Backend::object_unit_section(o); s.starts_with("ftlc-unit 1\n"))
+            Ftl::fatal("'%s' was compiled by an earlier ftlc: compile it again", what.c_str());
         if (!deserialize_unit(Ftl::Backend::object_unit_section(o), u))
             Ftl::fatal(
                 "'%s' is not an object file produced by ftlc -c for %s (FTLC does not link prebuilt objects or libraries: "
@@ -2805,18 +2819,30 @@ void link_again(const Ftl::Program& prog, const Vec<Ftl::IR::UndefinedUse>& unde
         lines(dropped_members[m].first, [&](StringView n) { member_of.try_emplace(n, m); });
     StringSet defined;
     for (const Ftl::Func* f : prog.funcs)
-        if (f->body) defined.insert(String(Ftl::interner().name(f->name))), defined.insert(Ftl::Types::signature(f));
+        if (f->body) defined.insert(String(Ftl::interner().name(f->name))), defined.insert(Ftl::link_key(f));
     Vec<String> args;
     Vec<usize> work;
     UnorderedSet<usize> pulled;
     auto want = [&](StringView k) {
         auto it = member_of.find(k);
-        if (it == member_of.end() || defined.contains(String(k)) || contains(link_want, k)) return;
+        if (it == member_of.end() || defined.contains(String(k)) || contains(link_want, k)) return false;
         if (pulled.insert(it->second).second)
             args.push_back(String(link_want_flag) + String(k)), work.push_back(it->second);
+        return true;
     };
-    for (const Ftl::IR::UndefinedUse& u : undefined)
-        want(Ftl::interner().name(u.fn->name)), want(Ftl::Types::signature(u.fn));
+    for (const Ftl::IR::UndefinedUse& u : undefined) {
+        String key = Ftl::link_key(u.fn);
+        if (want(Ftl::interner().name(u.fn->name)) || want(key)) continue;
+        // Keys do not tell all types apart, such as unnamed ones: take every member with a function of this name.
+        String all = "*" + String(function_of(key));
+        if (contains(link_want, all)) continue;
+        for (usize m = 0; m < dropped_members.size(); ++m) {
+            bool same = false;
+            lines(dropped_members[m].first, [&](StringView k) { same |= function_of(k) == function_of(key); });
+            if (same && pulled.insert(m).second) work.push_back(m);
+            if (same && (args.empty() || args.back() != String(link_want_flag) + all)) args.push_back(String(link_want_flag) + all);
+        }
+    }
     while (!work.empty()) lines(dropped_members[take_back(work)].second, want);
     if (args.empty()) return;
     Vec<char*> argv(main_argv, main_argv + main_argc);

@@ -9,6 +9,8 @@
 namespace Ftl {
 
 Program parse(LexResult& lx, usize user_start, bool cxx);
+// The name of a C++ function of the program parsed last, for the link to match uses in one file with members of an archive
+String link_key(const Func* f);
 
 struct ParseSetup {
     const Vec<u8>* main_lines = nullptr;

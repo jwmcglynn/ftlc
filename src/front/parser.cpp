@@ -1898,15 +1898,58 @@ void Parser::set_lang(bool cxx) {
     }
 }
 
+static Parser* last_parser = nullptr;
 Program parse(LexResult& lx, usize user_start, bool cxx) {
     Types::init();
     strip_attributes(lx, user_start, cxx);
     if (lx.plugin_attr_lists) plugin_attributes(lx, user_start);
-    Program prog = skip_teardown ? (new Parser(lx, user_start, cxx))->run() : Parser(lx, user_start, cxx).run();
+    if (!skip_teardown) delete last_parser;
+    last_parser = new Parser(lx, user_start, cxx);
+    Program prog = last_parser->run();
     diag_ctx = {};
     Types::struct_display = nullptr;
     Types::enum_display = nullptr;
     return prog;
+}
+
+String link_key(const Func* f) { return last_parser->link_key(f); }
+
+// Names a C++ function in the summary that the link selects archive members by: its name, a tab and its parameters.
+// Unlike a signature, which is for messages, it tells types apart by their namespaces and so on. Unlike a type's key,
+// it has no counters, which differ between files.
+String Parser::link_key(const Func* f) {
+    Override exact(link_keys_, true);
+    String k;
+    if (f->cls) type_key_to(f->cls, k), k += "::", k += interner().name(f->method ? f->method : f->name);
+    else k += interner().name(f->name);
+    k += "\t(";
+    for (usize i = f->hidden; i < f->ty->params.size(); ++i) {
+        if (i > f->hidden) k += ',';
+        Type* t = f->ty->params[i];
+        u8 cv = f->param_cv.size() == f->ty->params.size() ? f->param_cv[i] : 0;
+        if (!t->pcv && ((t->kind == TypeKind::Ptr && (cv & Var::pointee_const))
+                        || (t->kind == TypeKind::Ref && (cv & Var::obj_const)))) {
+            Type pointee_const = *t;
+            pointee_const.pcv = Type::cv_const;
+            type_key_to(&pointee_const, k);
+        } else {
+            type_key_to(t, k);
+        }
+    }
+    if (f->ty->variadic) k += "...";
+    k += ')';
+    if (f->const_method) k += " const";
+    if (f->vol_method) k += " volatile";
+    if (f->ref_qual) k += f->ref_qual == 1 ? " &" : " &&";
+    // The names of class template instances have counters too: "@3", or "#3" after a name, where "<#3" is a value.
+    String r;
+    for (usize i = 0; i < k.size(); ++i) {
+        char prev = i ? k[i - 1] : 0;
+        bool counter = k[i] == '@' || (k[i] == '#' && (std::isalnum(u8(prev)) || prev == '_' || prev == ':'));
+        if (!counter) r += k[i];
+        else while (i + 1 < k.size() && std::isdigit(u8(k[i + 1]))) ++i;
+    }
+    return r;
 }
 
 bool Parser::link_earlier_unit_instance(Func* f) {

@@ -25,7 +25,8 @@ def _used(flag):
 FtlcInfo = provider(
     doc = "FTLC objects of a target and its dependencies.",
     fields = {
-        "objects": "depset of object files",
+        "objects": "depset of the files to name in the link: object files, and a thin archive for each library",
+        "members": "depset of the object files in the archives",
         "headers": "depset of every file the objects were compiled with, needed again by the link",
         "runfiles": "runfiles of the data attributes",
         "unsupported": "depset of labels with files that FTLC can neither compile nor link",
@@ -108,9 +109,12 @@ def _aspect_impl(target, ctx):
     runfiles = ctx.runfiles(transitive_files = depset(transitive = [d[DefaultInfo].files for d in data])).merge_all(
         [d[DefaultInfo].default_runfiles for d in data] + [t.runfiles for t in transitive],
     )
-    objects, headers, unsupported = [], [], []
+    objects, members, headers, unsupported = [], [], [], []
     if hasattr(attr, "srcs") and (CcInfo in target or ctx.rule.kind in ["cc_binary", "cc_test"]):
         objects, headers, unsupported = _compile(target, ctx, deps)
+        if objects and ctx.rule.kind == "cc_library" and not getattr(attr, "alwayslink", False):
+            members = objects
+            objects = [_archive(ctx, target.label.name, members)]
     elif CcInfo in target:
         # another rule that provides C++: its headers are used, a library it brings cannot be
         headers = [target[CcInfo].compilation_context.headers]
@@ -118,10 +122,27 @@ def _aspect_impl(target, ctx):
             unsupported = [str(target.label)]
     return [FtlcInfo(
         objects = depset(objects, transitive = [t.objects for t in transitive], order = "topological"),
+        members = depset(members, transitive = [t.members for t in transitive]),
         headers = depset(transitive = headers + [t.headers for t in transitive]),
         runfiles = runfiles,
         unsupported = depset(unsupported, transitive = [t.unsupported for t in transitive]),
     )]
+
+def _archive(ctx, name, members):
+    """Writes a thin archive, which only names its members. The link leaves out members that nothing needs."""
+    archive = ctx.actions.declare_file("_ftlc/{}/{}.a".format(name, name.split("/")[-1]))
+    prefix = archive.dirname + "/"
+
+    def field(text, width):
+        return text + " " * (width - len(text))
+
+    names, headers = "", ""
+    for member in members:
+        headers += field("/" + str(len(names)), 16) + field("0", 12) + field("0", 6) + field("0", 6) + field("644", 8) + field("0", 10) + "`\n"
+        names += member.path.removeprefix(prefix) + "/\n"
+    names += "\n" * (len(names) % 2)
+    ctx.actions.write(archive, "!<thin>\n" + field("//", 48) + field(str(len(names)), 10) + "`\n" + names + headers)
+    return archive
 
 def _compile(target, ctx, deps):
     attr = ctx.rule.attr
@@ -237,14 +258,14 @@ def _link_impl(ctx):
     ctx.actions.run(
         executable = ctx.executable._ftlc,
         arguments = [args],
-        inputs = depset(transitive = [info.objects, info.headers]),
+        inputs = depset(transitive = [info.objects, info.members, info.headers]),
         outputs = [out],
         env = {"FTLC_NOCACHE": "1"},
         mnemonic = "FtlcLink",
         progress_message = "FTLC linking %{output}",
         resource_set = _link_resources,
     )
-    providers = [OutputGroupInfo(objects = info.objects), DefaultInfo(executable = out, files = depset([out]), runfiles = info.runfiles)]
+    providers = [OutputGroupInfo(objects = depset(transitive = [info.objects, info.members])), DefaultInfo(executable = out, files = depset([out]), runfiles = info.runfiles)]
     if RunEnvironmentInfo in binary:
         providers.append(binary[RunEnvironmentInfo])
     return providers
