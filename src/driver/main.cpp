@@ -3557,6 +3557,11 @@ bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache:
         else if (!a.starts_with("-o") && !a.starts_with(link_want_flag)) p.field(a);
         if (a.starts_with("-m") && a.ends_with("=native")) h.add_u64(isa_native()), p.add_u64(isa_native());
     }
+    if (opt.relative_paths) {
+        // These were resolved before the cache records what it looks up, and a symbolic link may point elsewhere now.
+        for (const String& d : opt.include_dirs) h.field(d);
+        h.field(opt.predefs);
+    }
     if (const char* sde = std::getenv("SOURCE_DATE_EPOCH")) h.field("SOURCE_DATE_EPOCH"), h.field(sde);
     key = h.finish();
     pack = p.finish();
