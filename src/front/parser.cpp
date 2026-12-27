@@ -1544,19 +1544,25 @@ void Parser::end_translation_unit() {
     };
     drain_lazy();
     unit_weak_end();
-    for (usize i = unit_member_defs_ ? 0 : poly_unit_start_; i < poly_classes_.size(); ++i)
-        for (Func* m : poly_classes_[i]->sd->methods) {
-            const TemplateDef* td = poly_classes_[i]->sd->tmpl;
-            if (!m->is_virtual || m->body) continue;
-            if (i >= poly_unit_start_ && m->lazy && (templated(poly_classes_[i]) ? constructed(poly_classes_[i])
-                                                                              : !m->runtime && in_tu_main(m->loc)))
-                lazy_queue_.push_back(m);
-            else if (td && !m->lazy && !m->queued && any_of(td->members, [&](const TemplateDef* d) {
-                         return d->name == m->method && d->pos >= tu_start_;
-                     }))
-                lazy_queue_.push_back(m), unit_end_made_.insert(m);
-        }
-    drain_lazy();
+    // A virtual function made here may construct the first object of another class, whose virtual functions then also
+    // need this file's own names: repeat until nothing is added.
+    UnorderedSet<const Func*> tried;
+    for (usize from = unit_member_defs_ ? 0 : poly_unit_start_;; from = poly_unit_start_) {
+        for (usize i = from; i < poly_classes_.size(); ++i)
+            for (Func* m : poly_classes_[i]->sd->methods) {
+                const TemplateDef* td = poly_classes_[i]->sd->tmpl;
+                if (!m->is_virtual || m->body || tried.contains(m)) continue;
+                if (i >= poly_unit_start_ && m->lazy && (templated(poly_classes_[i]) ? constructed(poly_classes_[i])
+                                                                                  : !m->runtime && in_tu_main(m->loc)))
+                    lazy_queue_.push_back(m), tried.insert(m);
+                else if (td && !m->lazy && !m->queued && any_of(td->members, [&](const TemplateDef* d) {
+                             return d->name == m->method && d->pos >= tu_start_;
+                         }))
+                    lazy_queue_.push_back(m), unit_end_made_.insert(m), tried.insert(m);
+            }
+        if (lazy_queue_.empty()) break;
+        drain_lazy();
+    }
     for (bool more = true; more;) {
         more = false;
         usize queued = lazy_queue_.size();
