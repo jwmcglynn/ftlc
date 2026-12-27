@@ -1501,8 +1501,31 @@ Expr* Parser::fp_raw_call(Func* raw, Func* in, Type* rt, SrcLoc loc) {
     use(raw);
     Var* id = in->params[in->fp_id];
     c->args().push_back(var_node(id, id->ty, loc));
-    for (Var* p : in->params)
-        if (p != id) c->args().push_back(var_node(p, p->ty, loc));
+    // Apple's arm64 packs stack arguments by size, the raw call passes words
+    Expr* word = nullptr;
+    int ints = 0, used = 0;
+    auto flush = [&] {
+        if (word) c->args().push_back(word);
+        word = nullptr, used = 0;
+    };
+    for (Var* p : in->params) {
+        if (p == id) continue;
+        Expr* v = var_node(p, p->ty, loc);
+        bool fp = p->ty->kind != TypeKind::Ref && p->ty->is_float();
+        int size = p->ty->kind == TypeKind::Ref ? 8 : int(p->ty->size);
+        if (!target_os_macos || fp || ++ints <= 8 || size == 8) {
+            if (!fp && size == 8) flush();
+            c->args().push_back(v);
+            continue;
+        }
+        used = (used + size - 1) & -size;
+        if (used == 8) flush();
+        v = cast(cast(v, size == 1 ? uchar_type : size == 2 ? ushort_type : uint_type), ulong_type);
+        if (used) v = bin(ExprKind::Shl, ulong_type, v, int_lit(used * 8, int_type, loc));
+        word = word ? bin(ExprKind::BitOr, ulong_type, word, v) : v;
+        used += size;
+    }
+    flush();
     return narrow ? cast(rt->size == 1 ? cast(c, uchar_type) : c, rt) : c;
 }
 Stmt* Parser::fp_raw_test(Func* raw, Func* in, Type* rt, SrcLoc loc) {
@@ -1850,8 +1873,6 @@ bool Parser::build_fn_dispatchers() {
                 raw &= word(p);
                 bool fp = p->kind != TypeKind::Ref && p->is_float();
                 ++(fp ? floats : ints);
-                // Apple's arm64 packs stack arguments by size; the wide helper passes 8-byte slots
-                if (target_os_macos && !fp && ints > 8) raw &= p->kind == TypeKind::Ref || p->size == 8;
             }
             raw &= ints <= (dynamic_loading || target_os_macos ? 15 : 5) && floats <= 8;
             if (raw && from_data) raw_fn = runtime_func(ints <= 5 ? "__ftl_fnptr_raw" : "__ftl_fnptr_raw_wide");
@@ -1930,7 +1951,7 @@ bool Parser::build_fn_dispatchers() {
                 }
                 to->list().push_back(sw);
             }
-            if (dynamic_loading && !info.wrapper)
+            if ((dynamic_loading || (target_os_macos && from_data && !raw_fn)) && !info.wrapper)
                 to->list().push_back(expr_stmt(cast(call_func(runtime_func("__ftl_dl_bad_call"), {}, loc), void_type), loc));
             if (info.fty->base->kind == TypeKind::Void || sret) return;
             Expr* zero = info.fty->base->kind == TypeKind::Ref ? int_lit(0, ptr(info.fty->base->base), loc)
