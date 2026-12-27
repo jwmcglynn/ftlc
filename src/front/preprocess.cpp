@@ -859,6 +859,14 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm) {
         intm("__PDP_ENDIAN", 3412);
         intm("__BYTE_ORDER", 1234);
     }
+#if defined(FTL_OS_MACOS)
+    if (included("sys/ioctl.h") || included("linux/ioctl.h") || included("asm/ioctl.h"))
+        fn("_IOC(dir, group, nr, len) ((unsigned)(dir) | (((len) & 0x1fffU) << 16) | ((group) << 8) | (nr))\n"
+           "_IO(group, nr) _IOC(0x20000000U, (group), (nr), 0)\n_IOR(group, nr, t) _IOC(0x40000000U, (group), (nr), sizeof(t))\n"
+           "_IOW(group, nr, t) _IOC(0x80000000U, (group), (nr), sizeof(t))\n"
+           "_IOWR(group, nr, t) _IOC(0xc0000000U, (group), (nr), sizeof(t))\n"),
+        intm("IOC_VOID", 0x20000000), intm("IOC_OUT", 0x40000000);
+#endif
     if (included("asm/byteorder.h")) intm("__LITTLE_ENDIAN_BITFIELD", 1234);
     if (included("linux/version.h")) {
         fn("KERNEL_VERSION(a, b, c) (((a) << 16) + ((b) << 8) + ((c) > 255 ? 255 : (c)))\n");
@@ -923,8 +931,6 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm) {
     if (included("libproc.h")) text("PROC_PIDREGIONINFO 7\nPROC_PIDREGIONINFO_SIZE 96\nPROC_PIDPATHINFO_MAXSIZE 4096\n");
     if (included("CommonCrypto/CommonRandom.h") || included("CommonCrypto/CommonCryptoError.h")) text("kCCSuccess 0\n");
     if (included("sys/mount.h") || included("sys/param.h")) text("MNT_RDONLY 0x1\nMNT_LOCAL 0x1000\n");
-    if (included("sys/ioctl.h"))
-        fn("_IOWR(g, n, t) (0xc0000000ul | (sizeof(t) & 0x1fff) << 16 | (g) << 8 | (n))\n");
     if (included("pthread.h") || included("pthread/qos.h") || included("sys/qos.h"))
         text("QOS_CLASS_UNSPECIFIED 0x00\nQOS_CLASS_USER_INTERACTIVE 0x21\nQOS_CLASS_USER_INITIATED 0x19\nQOS_CLASS_DEFAULT 0x15\n"
              "QOS_CLASS_UTILITY 0x11\nQOS_CLASS_BACKGROUND 0x09\n");
@@ -1664,15 +1670,15 @@ struct Preprocessor {
                             [&](const char* n, i64 v) { int_macro(n, v); });
     }
     UnorderedMap<String, Vec<Pair<u32, Macro>>> header_macro_lists[2];
+    StringSet unit_header_macros;
     void define_header_macros(const String& header) {
+        if (!unit_header_macros.insert(header).second) return;
         auto [it, added] = header_macro_lists[lex_options.cxx].try_emplace(header);
         if (added) {
             macro_list = &it->second;
             header_macros([&](const char* h) { return header == h; });
             macro_list = nullptr;
-    StringSet unit_header_macros;
         }
-        if (!unit_header_macros.insert(header).second) return;
         for (const auto& [sym, m] : it->second) {
             unit_change(sym);
             if (share) note_define(sym);
