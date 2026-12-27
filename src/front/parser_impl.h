@@ -3081,6 +3081,8 @@ class Parser {
     UnorderedMap<const void*, Vec<Pair<u32, u32>>> c_linkage_views_;
     bool fn_seen_here(Func* f, u32 sym, SrcLoc loc);
     bool view_hides(const void* p, bool enums = false) const;
+    u32 unseen_classes_ = 0;
+    bool class_unseen(const Type* t);
     bool fn_hidden(Func* f) { return f->view_kept && fn_view_hides(f); }
     bool fn_view_hides(Func* f);
     static const void* ns_view_key(u64 id) { return reinterpret_cast<const void*>(uptr(id) * 2 + 1); }

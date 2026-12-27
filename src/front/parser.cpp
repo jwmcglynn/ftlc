@@ -1579,6 +1579,19 @@ bool Parser::view_hides(const void* p, bool enums) const {
     return true;
 }
 
+// Whether only files that this file does not include define the class: it is an incomplete type here.
+bool Parser::class_unseen(const Type* t) {
+    const StructDef* sd = t->is_struct() ? t->sd : nullptr;
+    if (!sd || !sd->complete || !sd->name || !tu_main_lines_ || !parse_setup.unit_reads || sd->def_pos < user_start_
+        || sd->def_unit == tu_count_ || pos_ < tu_start_ || class_inst_depth_ || (fn_ && fn_->inst_depth) || in_runtime()
+        || !cxx() || tu_count_ >= parse_setup.unit_reads->size())
+        return false;
+    u32 read = read_of_line(toks_[sd->def_pos].loc().line);
+    if ((read && reads_have((*parse_setup.unit_reads)[tu_count_], read)) || unit_defines_tag(sd->name)) return false;
+    ++unseen_classes_;
+    return true;
+}
+
 bool Parser::lang_at(usize pos) const {
     if (pos >= c_lib_begin_ && pos < c_lib_end_) return false;
     if (pos < user_start_ || pos >= user_end_) return lib_cxx_;

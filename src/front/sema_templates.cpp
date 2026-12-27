@@ -7288,6 +7288,8 @@ bool Parser::eval_concept(ConceptDef* cd, Vec<TArg> args) {
     Type* tag = nullptr;
     if (lib_redirects_) [[unlikely]] post = concept_redirect(td, cd, args, tag);
     u8& slot = c->second;
+    const String& kept_key = c->first;
+    u32 unseen = unseen_classes_;
     bool r = softly([&] {
         push_floor_scope();
         Type* sv_cls = cur_class_;
@@ -7314,6 +7316,11 @@ bool Parser::eval_concept(ConceptDef* cd, Vec<TArg> args) {
         r = eval_concept(post, std::move(on));
     }
     slot = r;
+    if (unseen != unseen_classes_) {
+        // The answer holds in this file only.
+        concept_cache_.erase(String(kept_key));
+        return r;
+    }
     InstHit& h = inst_hit(concept_hits_, inst_hash(td, args));
     h.td = td, h.args = std::move(args), h.b = r;
     return r;
