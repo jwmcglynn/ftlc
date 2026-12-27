@@ -169,4 +169,41 @@ for f in late g fake; do "$ftlc" -std=c++20 -c $f.cpp -o $f.o; done
 thin twice.a g.o fake.o
 "$ftlc" late.o twice.a -o program
 ./program
+
+# A file can define members and functions by instantiating templates.
+cat > made.h <<'E'
+#pragma once
+template <class T> struct Made {
+    int get() const;
+    void set(const T& t);
+    struct Inner { int twice() const; T t; };
+    static int count;
+    T t;
+};
+template <class T> int free_function(T);
+extern template struct Made<int>;
+extern template int free_function(int);
+E
+cat > made.cpp <<'E'
+#include "made.h"
+template <class T> int Made<T>::get() const { return t; }
+template <class T> void Made<T>::set(const T& v) { t = v, ++count; }
+template <class T> int Made<T>::Inner::twice() const { return 2 * t; }
+template <class T> int Made<T>::count = 0;
+template <class T> int free_function(T t) { return t + 1; }
+template struct Made<int>;
+template int free_function(int);
+E
+bodies='m.set(4); return m.t != 4|m.t = 4; return m.get() != 4|return free_function(4) != 5|Made<int>::Inner i{4}; return i.twice() != 8|return Made<int>::count != 0'
+"$ftlc" -std=c++20 -c made.cpp -o made.o
+thin made.a made.o
+old=$IFS
+IFS='|'
+for body in $bodies; do
+    IFS=$old
+    printf '#include "made.h"\nint main() { Made<int> m{}; %s; }\n' "$body" > user.cpp
+    "$ftlc" -std=c++20 -c user.cpp -o user.o
+    "$ftlc" user.o made.a -o program
+    ./program
+done
 echo pass
