@@ -50,4 +50,15 @@ done
 echo 'enum { more = 1 };' >> "$t/c/inc/lib/sibling.h"
 if (cd "$t/c" && "$cc" one.o two.o -o p) 2> "$t/log"; then echo "a changed header was not noticed"; exit 1; fi
 grep -q 'changed after' "$t/log"
+# the compile cache notices that a directory's symbolic link points elsewhere
+unset FTLC_NOCACHE; export FTLC_CACHE_DIR="$t/cache"
+mkdir -p "$t/w/v1" "$t/w/v2"; echo 'enum { v = 1 };' > "$t/w/v1/v.h"; echo 'enum { v = 2 };' > "$t/w/v2/v.h"
+echo '#include "v.h"
+int main() { return v; }' > "$t/w/v.cpp"
+for v in 1 2; do
+    rm -f "$t/v"; ln -s "$t/w/v$v" "$t/v"
+    (cd "$t/w" && "$cc" --cache -ffile-compilation-dir=. -I"$t/v" -c v.cpp -o v.o && "$cc" --cache=off v.o -o v.out)
+    got=0; "$t/w/v.out" || got=$?
+    if [ "$got" != "$v" ]; then echo "the cache returned the object of another directory"; exit 1; fi
+done
 echo pass
