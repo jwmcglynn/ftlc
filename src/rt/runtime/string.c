@@ -32,7 +32,10 @@ void __ftl_str_reserve(struct __ftl_string* s, long need) {
   s->cap = c | (long)0x8000000000000000UL;
 }
 void __ftl_str_free(struct __ftl_string* s) {
-  if (((signed char*)s)[23] < 0) __FTL_CXX_FREE(s->p);
+  if (((signed char*)s)[23] < 0) {
+    __FTL_CXX_FREE(s->p);
+    if (__FTL_OWN_NEW) __ftl_free_later(0);
+  }
   s->p = 0;
 #if __SIZEOF_POINTER__ == 4
   ((unsigned*)s)[1] = 0;

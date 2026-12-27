@@ -8,11 +8,12 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
-extern long g_live, g_total, g_foreign;
+extern long g_live, g_total, g_foreign, g_wide_new, g_wide_delete, g_null;
 int Early();
 static int g_bad = 0;
 
@@ -27,7 +28,7 @@ template <class F> void Check(const char* what, F f) {
   long live = g_live, total = g_total, foreign = g_foreign;
   f();
   if (g_total == total) std::printf("%s: no allocation seen\n", what), ++g_bad;
-  if (g_live > live + 2 || g_live < live - 2) std::printf("%s: %ld live\n", what, g_live - live), ++g_bad;
+  if (g_live != live) std::printf("%s: %ld live\n", what, g_live - live), ++g_bad;
   if (g_foreign != foreign) std::printf("%s: %ld foreign\n", what, g_foreign - foreign), ++g_bad;
 }
 #define EXPECT(x) if (!(x)) std::printf("line %d: %s\n", __LINE__, #x), ++g_bad
@@ -114,7 +115,27 @@ int main() {
     v.resize(90);
     EXPECT(reinterpret_cast<std::size_t>(v.data()) % 64 == 0);
     delete new Wide;
+    std::list<Wide> l(3);
+    std::map<int, Wide> m;
+    m[1] = m[2];
+    std::deque<Wide> d(20);
+    auto shared = std::make_shared<Wide>();
+    std::function<double()> f = [w = Wide{}] { return w.v[0]; };
+    EXPECT(f() == 0);
   });
+  EXPECT(g_wide_new > 0 && g_wide_new == g_wide_delete);
+  Check("moved out of a stream", [] {
+    std::ostringstream o;
+    for (int i = 0; i < 100; ++i) o << "abcdefgh";
+    std::string s = std::move(o).str();
+    EXPECT(s.size() == 800 && s.substr(792) == "abcdefgh");
+  });
+  Check("address of the operators", [] {
+    std::unique_ptr<void, void (*)(void*)> p(::operator new(10), ::operator delete);
+    void* (*make)(std::size_t) = ::operator new;
+    ::operator delete(make(30));
+  });
+  EXPECT(g_null == 0);
   EXPECT(g_foreign == 0);
   long total = g_total;
   std::free(std::malloc(100));

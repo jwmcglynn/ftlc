@@ -1779,7 +1779,8 @@ Expr* Parser::unary_full() {
                 && (is_ident(S_new, 1) || is_ident(S_delete, 1))) {
                 bool is_new = is_ident(S_new, 1);
                 pos_ += 2;
-                Func* f = rt(is_new ? "__ftl_operator_new" : "__ftl_operator_delete");
+                Func* f = own_new_ ? rt(is_new ? "__ftl_user_new" : "__ftl_user_delete")
+                                   : rt(is_new ? "__ftl_operator_new" : "__ftl_operator_delete");
                 if (!is_new) f->is_noexcept = f->ty->nx = true;
                 return postfix(fn_ref(f, loc));
             }

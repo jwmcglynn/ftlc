@@ -38,9 +38,9 @@ void Parser::find_own_new() {
         }
         if (depth > 0) continue;
         if (params == 1) found |= is_new ? 1 : 2;
-        else if (params == 2 && aligned && is_new) found |= 4;
+        else if (params == 2 && aligned) found |= is_new ? 4 : 8;
     }
-    if ((found & 3) == 3) own_new_ = found & 4 ? 3 : 1, alloc_ops_ = true;
+    if ((found & 3) == 3) own_new_ = (found & 12) == 12 ? 3 : 1, alloc_ops_ = true;
 }
 
 void Parser::link_own_new() {
@@ -58,7 +58,10 @@ void Parser::link_own_new() {
     };
     to("__ftl_user_new", pick("operator new", 1));
     to("__ftl_user_delete", pick("operator delete", 1));
-    if (own_new_ & 2) to("__ftl_user_new_aligned", pick("operator new", 2));
+    if (own_new_ & 2) {
+        to("__ftl_user_new_aligned", pick("operator new", 2));
+        to("__ftl_user_delete_aligned", pick("operator delete", 2));
+    }
 }
 
 Program Parser::run() {

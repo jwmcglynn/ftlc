@@ -4,6 +4,7 @@
 #include <new>
 
 long g_live = 0, g_total = 0, g_foreign = 0;
+long g_wide_new = 0, g_wide_delete = 0, g_null = 0;
 alignas(64) static unsigned char g_arena[8 << 20];
 static std::size_t g_used = 0;
 
@@ -17,16 +18,16 @@ static void* Take(std::size_t n, std::size_t align) {
   return p;
 }
 static void Give(void* p) {
-  if (!p) return;
+  if (!p) { ++g_null; return; }
   auto* c = static_cast<unsigned char*>(p);
   if (c < g_arena || c >= g_arena + sizeof g_arena) ++g_foreign;
   --g_live;
 }
 void* operator new(std::size_t n) { return Take(n, 16); }
 void* operator new[](std::size_t n) { return Take(n, 16); }
-void* operator new(std::size_t n, std::align_val_t a) { return Take(n, std::size_t(a)); }
+void* operator new(std::size_t n, std::align_val_t a) { ++g_wide_new; return Take(n, std::size_t(a)); }
 void operator delete(void* p) noexcept { Give(p); }
 void operator delete[](void* p) noexcept { Give(p); }
 void operator delete(void* p, std::size_t) noexcept { Give(p); }
-void operator delete(void* p, std::align_val_t) noexcept { Give(p); }
-void operator delete(void* p, std::size_t, std::align_val_t) noexcept { Give(p); }
+void operator delete(void* p, std::align_val_t) noexcept { ++g_wide_delete; Give(p); }
+void operator delete(void* p, std::size_t, std::align_val_t) noexcept { ++g_wide_delete; Give(p); }

@@ -1053,8 +1053,21 @@ int puts(const char* s) {
 }
 
 __thread char* __ftl_pending_free;
+__thread unsigned long __ftl_pending_align;
+void __ftl_free_later_aligned(char* p, unsigned long al) {
+  char* q = __ftl_pending_free;
+  unsigned long qal = __ftl_pending_align;
+  __ftl_pending_free = p;
+  __ftl_pending_align = al;
+  if (q && qal) __ftl_cxx_free_aligned(q, qal);
+  else if (q) __FTL_CXX_FREE(q);
+}
 void __ftl_free_later(char* p) {
+  if (__FTL_OWN_NEW) {
+    __ftl_free_later_aligned(p, 0);
+    return;
+  }
   char* q = __ftl_pending_free;
   __ftl_pending_free = p;
-  if (q) __FTL_CXX_FREE(q);
+  if (q) free(q);
 }
