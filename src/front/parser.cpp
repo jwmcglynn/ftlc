@@ -1635,22 +1635,25 @@ void Parser::end_translation_unit() {
     // A virtual function made here may construct the first object of another class, whose virtual functions then also
     // need this file's own names: repeat until nothing is added.
     UnorderedSet<const Func*> tried;
-    for (usize from = unit_member_defs_ ? 0 : poly_unit_start_;; from = poly_unit_start_) {
-        for (usize i = from; i < poly_classes_.size(); ++i)
-            for (Func* m : poly_classes_[i]->sd->methods) {
-                const TemplateDef* td = poly_classes_[i]->sd->tmpl;
-                if (!m->is_virtual || m->body || tried.contains(m)) continue;
-                if (i >= poly_unit_start_ && m->lazy && (templated(poly_classes_[i]) ? constructed(poly_classes_[i])
-                                                                                  : !m->runtime && in_tu_main(m->loc)))
-                    lazy_queue_.push_back(m), tried.insert(m);
-                else if (td && !m->lazy && !m->queued && any_of(td->members, [&](const TemplateDef* d) {
-                             return d->name == m->method && d->pos >= tu_start_;
-                         }))
-                    lazy_queue_.push_back(m), unit_end_made_.insert(m), tried.insert(m);
-            }
-        if (lazy_queue_.empty()) break;
-        drain_lazy();
-    }
+    auto make_virtuals = [&](usize from) {
+        for (;; from = poly_unit_start_) {
+            for (usize i = from; i < poly_classes_.size(); ++i)
+                for (Func* m : poly_classes_[i]->sd->methods) {
+                    const TemplateDef* td = poly_classes_[i]->sd->tmpl;
+                    if (!m->is_virtual || m->body || tried.contains(m)) continue;
+                    if (i >= poly_unit_start_ && m->lazy && (templated(poly_classes_[i]) ? constructed(poly_classes_[i])
+                                                                                      : !m->runtime && in_tu_main(m->loc)))
+                        lazy_queue_.push_back(m), tried.insert(m);
+                    else if (td && !m->lazy && !m->queued && any_of(td->members, [&](const TemplateDef* d) {
+                                 return d->name == m->method && d->pos >= tu_start_;
+                             }))
+                        lazy_queue_.push_back(m), unit_end_made_.insert(m), tried.insert(m);
+                }
+            if (lazy_queue_.empty()) break;
+            drain_lazy();
+        }
+    };
+    make_virtuals(unit_member_defs_ ? 0 : poly_unit_start_);
     for (bool more = true; more;) {
         more = false;
         usize queued = lazy_queue_.size();
@@ -1660,7 +1663,7 @@ void Parser::end_translation_unit() {
         for (usize k = fid_unit_start_; k < func_by_id_.size(); ++k)
             if (Func* f = func_by_id_[k]; f->addr_evaluated && !f->body && !f->queued && f->lazy && !f->runtime)
                 f->queued = more = true, lazy_queue_.push_back(f);
-        if (more) drain_lazy();
+        if (more) drain_lazy(), make_virtuals(poly_unit_start_);
     }
     fid_unit_start_ = func_by_id_.size();
     poly_unit_start_ = poly_classes_.size();
