@@ -6795,6 +6795,74 @@ Func* Parser::global_init_func() {
     return global_init_;
 }
 
+static void local_uses(const Expr* e, Vec<Var*>& out);
+static void local_uses(Var* v, Vec<Var*>& out) {
+    if (!v || contains(out, v)) return;
+    out.push_back(v);
+    for (Var* o : {v->alias, v->at_ptr, v->bf_obj, v->dtor_flag}) local_uses(o, out);
+}
+static void local_uses(const Stmt* s, Vec<Var*>& out) {
+    if (!s) return;
+    if (s->kind == StmtKind::Decl) local_uses(s->var, out);
+    local_uses(s->expr, out);
+    local_uses(s->step_expr(), out);
+    local_uses(s->init, out);
+    local_uses(s->body, out);
+    local_uses(s->else_stmt(), out);
+    for (const Stmt* c : s->clist()) local_uses(c, out);
+}
+static void local_uses(const Expr* e, Vec<Var*>& out) {
+    for (; e; e = e->a) {
+        if (e->kind == ExprKind::Var) local_uses(e->var, out);
+        if (e->kind != ExprKind::Call) {
+            local_uses(e->third(), out);
+            local_uses(e->b, out);
+            local_uses(e->body_stmt(), out);
+        }
+        for (const Expr* x : e->cargs()) local_uses(x, out);
+    }
+}
+
+// Without optimization every temporary keeps its own stack space, so the initializers of a large program need more than
+// the stack holds when they share one frame. Move them to functions of their own, cut where no local is in use.
+void Parser::split_global_init() {
+    constexpr u64 max_bytes = 64 << 10;
+    if (!global_init_) return;
+    u64 total = 0;
+    UnorderedMap<const Var*, usize> last;
+    for (const Var* v : global_init_->locals) total += v->ty->size, last[v] = 0;
+    if (total <= max_bytes) return;
+    Vec<Stmt*> list = std::move(global_init_->body->list());
+    Vec<Vec<Var*>> uses(list.size());
+    for (usize k = 0; k < list.size(); ++k) {
+        local_uses(list[k], uses[k]);
+        std::erase_if(uses[k], [&](const Var* v) { return !last.contains(v); });
+        for (const Var* v : uses[k]) last[v] = k;
+    }
+    Vec<Stmt*> calls;
+    UnorderedSet<const Var*> placed;
+    for (usize k = 0; k < list.size();) {
+        Func* f = internal_func(interner().intern("__ftl_global_init_part"), void_type, {});
+        f->loc = list[k]->loc;
+        f->attrs |= FnAttr::NoInline;
+        f->is_noexcept = global_init_->is_noexcept, f->strict_noexcept = global_init_->strict_noexcept;
+        f->may_throw = global_init_->may_throw, f->exc_checks = global_init_->exc_checks;
+        f->vol_locals = global_init_->vol_locals, f->uses_alloca = global_init_->uses_alloca;
+        f->body = mk_stmt(StmtKind::Block, f->loc);
+        u64 bytes = 0;
+        for (usize end = k; k < list.size() && (k <= end || bytes < max_bytes); ++k) {
+            for (Var* v : uses[k]) {
+                end = max(end, last[v]);
+                if (placed.insert(v).second) f->locals.push_back(v), bytes += v->ty->size;
+            }
+            f->body->list().push_back(list[k]);
+        }
+        calls.push_back(expr_stmt(call(f, {}, f->loc), f->loc));
+    }
+    global_init_->locals.clear();
+    global_init_->body->list() = std::move(calls);
+}
+
 void Parser::static_member_definition(Var* g, SrcLoc dloc, bool lazy) {
     bool was_ref = g->referenced;
     usize n_objs = static_objs_.size();
