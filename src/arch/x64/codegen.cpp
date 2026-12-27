@@ -399,6 +399,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
         if (ssp_level_ == 3) return true;
         for (const Inst* i : f_.blocks[0]->insts)
             if (i->op == Op::Alloca && (ssp_level_ == 2 || (i->imm >= 8 && i->align() <= 1))) return true;
+        for (const Inst* i : insts_of(f_))
+            if (is_asm(i, AsmOp::StackAlloc)) return true;
         return false;
     }
     u8 zext_bool_next_ = 0;
@@ -3759,6 +3761,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     void stack_alloc(int align) {
         constexpr i32 page = 4096;
         Mem top{RSP, NoReg, 1, 0};
+        a_.alu_mi(Alu::Or, top, 0, false);
         a_.unary(Unary::Neg, RAX, true);
         a_.alu_rr(Alu::Add, RAX, RSP, true);
         a_.alu_ri(Alu::And, RAX, -align, true);

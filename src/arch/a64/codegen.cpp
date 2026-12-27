@@ -331,11 +331,11 @@ class FuncGen : public FuncAlloc<FuncGen> {
         if (facts_) return;
         facts_ = true;
         bool alloca = false;
+        needs_fp_ |= stack_alloc();
         for (Inst* i : insts_of(f_)) {
             if (i->dead) continue;
             auto tls = [&](const Inst* g) { return tls_global(g); };
-            if (is_asm(i, AsmOp::ReturnAddr) || is_asm(i, AsmOp::FrameAddr) || is_asm(i, AsmOp::StackAlloc)
-                || tls(i) || any_of(i->ops, tls))
+            if (is_asm(i, AsmOp::ReturnAddr) || is_asm(i, AsmOp::FrameAddr) || tls(i) || any_of(i->ops, tls))
                 needs_fp_ = true;
             if (i->op == Op::Alloca) align_ = max(align_, i->align()), alloca = true;
         }
@@ -1656,6 +1656,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     // Takes X0 bytes from the stack, above the area for arguments of calls, and gives their address in X0. Each page is
     // touched in turn, so that a stack overflow reaches the guard page.
     void take_stack(u32 align) {
+        a_.ins(ldst_uimm(3, 1, false, ZR, SP, 0));
         add_off(S1, SP, out_area_);
         a_.ins(sub_reg(1, X0, S1, X0));
         a_.ins(logic_imm(Logic::And, 1, X0, X0, u32(bitmask_imm(~(u64{align} - 1), 1))));
