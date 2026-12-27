@@ -2454,6 +2454,11 @@ bool emit_handwritten(Function* f, const Module& m, FuncCode& out) {
         a.ins(br(2));
         return true;
     }
+    if (n == "__ftl_null_call") {
+        a.ins(0xD2800010u);
+        a.ins(br(16));
+        return true;
+    }
     if (n == "__ftl_fnptr_raw") {
         for (u32 w : {0xF140401Fu, 0x54000103u, 0xAA0003F0u, 0xAA0103E0u, 0xAA0203E1u, 0xAA0303E2u, 0xAA0403E3u,
                       0xAA0503E4u, 0xD61F0200u, 0xD2800000u, 0x2F00E400u, 0xD65F03C0u})
