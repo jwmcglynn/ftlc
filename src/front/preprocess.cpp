@@ -895,6 +895,18 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm) {
         intm("optional_argument", 2);
     }
 }
+bool header_has_macros(StringView header) {
+    static const StringSet names = [] {
+        StringSet s;
+        header_gated_macros([&](const char* h) { return s.insert(h), false; }, [](const char*) {}, [](StringView) {},
+                            [](const char*, i64) {});
+        for (const char* h : {"signal.h", "csignal", "inttypes.h", "cinttypes", "stdatomic.h", "netdb.h", "netinet/in.h",
+                              "arpa/inet.h"})
+            s.insert(h);
+        return s;
+    }();
+    return names.contains(String(header));
+}
 bool pp_header_gated_name(StringView n) {
     static const StringSet names = [] {
         StringSet s;
@@ -1054,8 +1066,8 @@ struct Preprocessor {
     usize i = 0;
     u32 sym_va_args, sym_line, sym_file, sym_defined;
     enum { BCounter, BDate, BTime, BAssert, BHasCAttr, BHasCppAttr, BPragma, BHasAttr, BBaseFile, BIncludeLevel,
-           BHasBuiltin };
-    u32 builtin_syms[BHasBuiltin + 1];
+           BHasBuiltin, BHasFeature, BHasExtension, BCount };
+    u32 builtin_syms[BCount];
     static i64 include_level(u32 at) {
         const Vec<LineMapEntry>* map = lex_options.line_map;
         const char* df = diag_file();
@@ -1150,10 +1162,10 @@ struct Preprocessor {
             }
         }
         kw_macros = macros.contains(kw_marker);
-        for (usize k = 0; k <= BHasBuiltin; ++k) {
+        for (usize k = 0; k < BCount; ++k) {
             static const char* const names[] = {"__COUNTER__", "__DATE__", "__TIME__", "assert", "__has_c_attribute",
                                                 "__has_cpp_attribute", "_Pragma", "__has_attribute", "__BASE_FILE__",
-                                                "__INCLUDE_LEVEL__", "__has_builtin"};
+                                                "__INCLUDE_LEVEL__", "__has_builtin", "__has_feature", "__has_extension"};
             builtin_syms[k] = interner().intern(names[k]);
         }
         if (in.size() > macros.size()) {
@@ -1274,6 +1286,9 @@ struct Preprocessor {
         }();
         return set.contains(sym);
     }
+    // Where a predefined macro goes: the table, or the list that header_macro_list collects.
+    Vec<Pair<u32, Macro>>* macro_list = nullptr;
+    Macro& macro_slot(u32 sym) { return macro_list ? macro_list->emplace_back(sym, Macro{}).second : macros[sym]; }
     void int_macro(const char* n, i64 v, bool long_lit = false) {
         Macro m;
         Token t{};
@@ -1281,7 +1296,7 @@ struct Preprocessor {
         t.ival = v;
         t.suffix = long_lit || v > 0x7fffffff ? SufLong : 0;
         m.body.push_back(t);
-        macros[interner().intern(n)] = std::move(m);
+        macro_slot(interner().intern(n)) = std::move(m);
     }
     void gnu_source(u32 name) {
         static const u32 want = interner().intern("_GNU_SOURCE");
@@ -1324,7 +1339,7 @@ struct Preprocessor {
             for (const Token& t : raw)
                 if (t.kind != Tok::Eof) m.body.push_back(t);
             if (!m.body.empty()) m.body[0].line_start = false;
-            macros[interner().intern(text.substr(at, open - at))] = std::move(m);
+            macro_slot(interner().intern(text.substr(at, open - at))) = std::move(m);
             at = nl + 1;
         }
     }
@@ -1336,7 +1351,7 @@ struct Preprocessor {
         for (const Token& t : raw) {
             if (t.kind == Tok::Eof) break;
             if (t.line_start) {
-                m = &macros[t.sym];
+                m = &macro_slot(t.sym);
                 *m = Macro{};
                 if (note) note_macro(t.sym);
             } else {
@@ -1352,7 +1367,7 @@ struct Preprocessor {
             t.str = u32(lx.strings.size());
             lx.strings.push_back(v);
             m.body.push_back(t);
-            macros[interner().intern(n)] = std::move(m);
+            macro_slot(interner().intern(n)) = std::move(m);
         }
     }
     static constexpr const char* avx512_imm_macros =
@@ -1544,14 +1559,7 @@ struct Preprocessor {
         if (!lex_options.cxx && included("iso646.h")) text_macros(alt_token_macros);
         if (lex_options.cxx && (included("stdbool.h") || included("cstdbool")))
             int_macro("__bool_true_false_are_defined", 1);
-        if (lex_options.cxx && (included("signal.h") || included("csignal")))
-            text_macros("SIGSTKSZ " "sysconf(250)\n" "MINSIGSTKSZ SIGSTKSZ\n");
-        if (lex_options.cxx && (included("inttypes.h") || included("cinttypes"))) define_inttypes_macros(true);
-        if (lex_options.cxx && included("stdatomic.h"))
-            fn_macros("_Atomic(__x)std::atomic<__x>\n");
-        if (included("netdb.h")) text_macros("h_addr h_addr_list[0]\n");
-        if (included("netinet/in.h") || included("arpa/inet.h") || included("netdb.h"))
-            text_macros("IN6ADDR_ANY_INIT { { 0 } }\nIN6ADDR_LOOPBACK_INIT { { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 } }\n");
+        if (!macros_per_file()) header_macros(included);
         if (!lex_options.cxx) {
             auto hide = [&](const char* n) { macros.erase(interner().intern(n)); };
             if (included("inttypes.h")) define_inttypes_macros(), define_inttypes_macros(true);
@@ -1581,8 +1589,37 @@ struct Preprocessor {
                     "atomic_int_fast64_t _Atomic long\natomic_uint_fast64_t _Atomic unsigned long\n"
                     "atomic_uint_fast32_t _Atomic unsigned long\n");
         }
+    }
+    // In a program of several files, the macros of a library header belong to the files that include it.
+    static bool macros_per_file() { return lex_options.files && !lex_options.files->units.empty(); }
+    template <class I> void header_macros(I&& included) {
+        if (lex_options.cxx && (included("signal.h") || included("csignal")))
+            text_macros("SIGSTKSZ " "sysconf(250)\n" "MINSIGSTKSZ SIGSTKSZ\n");
+        if (lex_options.cxx && (included("inttypes.h") || included("cinttypes"))) define_inttypes_macros(true);
+        if (lex_options.cxx && included("stdatomic.h"))
+            fn_macros("_Atomic(__x)std::atomic<__x>\n");
+        if (included("netdb.h")) text_macros("h_addr h_addr_list[0]\n");
+        if (included("netinet/in.h") || included("arpa/inet.h") || included("netdb.h"))
+            text_macros("IN6ADDR_ANY_INIT { { 0 } }\nIN6ADDR_LOOPBACK_INIT { { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 } }\n");
         header_gated_macros(included, [&](const char* t) { text_macros(t); }, [&](StringView t) { fn_macros(t); },
                             [&](const char* n, i64 v) { int_macro(n, v); });
+    }
+    UnorderedMap<String, Vec<Pair<u32, Macro>>> header_macro_lists[2];
+    void define_header_macros(const String& header) {
+        auto [it, added] = header_macro_lists[lex_options.cxx].try_emplace(header);
+        if (added) {
+            macro_list = &it->second;
+            header_macros([&](const char* h) { return header == h; });
+            macro_list = nullptr;
+        }
+        for (const auto& [sym, m] : it->second) {
+            unit_change(sym);
+            if (share) note_define(sym);
+            Macro& to = macros[sym] = m;
+            if (share) to.serial = ++macro_serial;
+            note_macro(sym);
+            log_change(sym);
+        }
     }
 
     bool at_line_end() const { return in[i].kind == Tok::Eof || in[i].line_start; }
@@ -2702,6 +2739,9 @@ struct Preprocessor {
             if (name.empty() && !quoted)
                 fatal(loc, "#{} expects \"FILENAME\" or <FILENAME>", String(d));
             include_named(loc, name, angle, d == "include_next");
+        } else if (d == "__ftl_header_macros") {
+            define_header_macros(lx.strings[in[i].str]);
+            skip_line();
         } else if (d == "include" || d == "include_next") {
             fatal(loc, "#{} with a computed name is not supported in library text", String(d));
         } else {
@@ -3156,7 +3196,8 @@ struct Preprocessor {
         if (!needs_expansion_check(t.sym)) return false;
         if (t.kind == Tok::Ident && (t.suffix & SufPainted)) return false;
         if ((t.sym == builtin_syms[BHasCAttr] || t.sym == builtin_syms[BHasCppAttr] || t.sym == builtin_syms[BHasAttr]
-             || t.sym == builtin_syms[BHasBuiltin])
+             || t.sym == builtin_syms[BHasBuiltin] || t.sym == builtin_syms[BHasFeature]
+             || t.sym == builtin_syms[BHasExtension])
             && t.kind == Tok::Ident && k + 3 < seq.size()
             && seq[k + 1].kind == Tok::LParen && (seq[k + 2].kind == Tok::Ident || is_keyword(seq[k + 2].kind))) {
             String arg(interner().name(name_sym(seq[k + 2])));
@@ -3719,6 +3760,7 @@ struct Preprocessor {
     void include_named(SrcLoc loc, const String& name, bool angle, bool next) {
         i32 f = program_files->late(program_files->resolver, cur_file, name, angle, next);
         if (f != ProgramFiles::Builtin) return include_file(loc, f);
+        if (macros_per_file() && header_has_macros(name)) define_header_macros(name);
         Vec<Token>& v = late_builtin.emplace_back();
         ProgramFiles* was = exchange(lex_options.files, nullptr);
         String text = "#include <" + name + ">\n";
