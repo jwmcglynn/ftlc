@@ -394,6 +394,8 @@ extern i64 c_stdc_version;
 extern bool gnu89_inline;
 extern bool fcommon;
 extern const Vec<u8>* unit_contracts;
+extern bool no_exceptions;
+extern const Vec<u8>* unit_no_exceptions;
 extern const Vec<u8>* unit_common;
 extern Vec<Pair<String, String>> macro_prefix_map;
 extern Vec<Pair<u32, String>> unit_base_files;

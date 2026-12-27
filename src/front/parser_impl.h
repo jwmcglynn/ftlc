@@ -3125,6 +3125,9 @@ class Parser {
     bool class_ptr_catch(Type* thrown, Type* caught);
     bool catchable_base(Type* base, Type* derived);
     Expr* exc_cleanup() { return exc_destroys(exc_boundary_); }
+    bool no_exceptions_here() const {
+        return unit_no_exceptions && tu_count_ < unit_no_exceptions->size() ? (*unit_no_exceptions)[tu_count_] : no_exceptions;
+    }
     Expr* exc_destroys(usize from, usize to = SIZE_MAX, usize* pieces = nullptr);
     Expr* arm_cleanup(Expr* cleanup, usize mark, Expr* slot = nullptr);
     Expr* exc_alloc(Var* p, Type* t, SrcLoc loc);
