@@ -472,6 +472,7 @@ Type* Parser::declarator(DeclSpec& ds, u32* name, Vec<Var*>* params, bool direct
     spec_const_kw_ = ds.const_kw;
     spec_cv_ = ds.cv;
     last_contracts_ = 0;
+    typedef_declarator_ = ds.is_typedef;
     Type* t = declarator(ds.ty, name, params, direct_init);
     if (contract_words_) [[unlikely]]
         declarator_contracts(t, name, ds.is_typedef);
