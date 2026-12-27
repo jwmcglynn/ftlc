@@ -227,6 +227,7 @@ struct Options {
     Vec<String> quote_dirs, system_dirs, after_dirs;
     String predefs;
     Vec<Pair<String, String>> macro_prefix_map;
+    bool relative_paths = false;
     u64 isa = 0;
     u64 max_memory = 0;
     i64 c_stdc_version = 202311;
@@ -1035,6 +1036,9 @@ Options parse_args(int argc, char** argv) {
             if (!*n || !std::all_of(n, n + std::strlen(n), [](char ch) { return ch >= '0' && ch <= '9'; }))
                 option_error("'%s': expected a number of errors", a.c_str());
             Ftl::diag_set_error_limit(std::atoi(n));
+        } else if (a.starts_with("-ffile-compilation-dir=")) {
+            if (a.substr(a.find('=') + 1) != ".") option_error("'%s': only '.' is supported", a.c_str());
+            o.relative_paths = true;
         } else if (a.starts_with("-fmacro-prefix-map=") || a.starts_with("-ffile-prefix-map=")) {
             String m = a.substr(a.find('=') + 1);
             usize eq = m.find('=');
@@ -2006,17 +2010,25 @@ String asm_preprocess(const Options& opt, const char* path, StringView text, boo
 #endif
 }
 
+// How an object names a file for the later link: by its real path, or with -ffile-compilation-dir=. relative to the
+// current directory, so that the object is the same in every directory and the link may run in another one.
+String recorded_path(const Options& opt, const String& path) {
+    if (!opt.relative_paths) return canonical_path(path);
+    static const String cwd = Ftl::current_dir() + "/";
+    return cwd.size() > 1 && path.starts_with(cwd) ? path.substr(cwd.size()) : path;
+}
+
 Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* dirs = nullptr, usize k = 0) {
     Unit u;
     StringView in(path);
     u.no_warnings = Ftl::diag_no_warnings();
-    u.path = canonical_path(path);
-    u.shown = std::strcmp(path, "-") == 0 ? "<stdin>" : path;
+    u.path = recorded_path(opt, path);
+    u.shown = std::strcmp(path, "-") == 0 ? "<stdin>" : opt.relative_paths ? u.path : path;
     u.src = read_source(path);
     u.predefs = opt.predefs;
     if (dirs) u.include_dirs = *dirs;
     else
-        for (const String& d : opt.include_dirs) u.include_dirs.push_back(canonical_path(d));
+        for (const String& d : opt.include_dirs) u.include_dirs.push_back(recorded_path(opt, d));
     u.quote_count = opt.quote_count;
     Options::Lang lang = input_lang(opt, in, k);
     u.cxx = lang == Options::Lang::Cxx;
@@ -3170,7 +3182,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                 if (struct stat st; seen.insert(h).second && stat(h.c_str(), &st) == 0
                     && S_ISREG(st.st_mode)) {
                     std::snprintf(hex, sizeof hex, "%016llx ", static_cast<unsigned long long>(Ftl::fnv1a(read_file(h.c_str()))));
-                    u.headers.push_back(hex + canonical_path(h));
+                    u.headers.push_back(hex + recorded_path(opt, h));
                 }
         link_summary(prog, cxx, u);
         String obj = Ftl::Backend::object_file(serialize_unit(u));
