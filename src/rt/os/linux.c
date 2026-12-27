@@ -765,6 +765,7 @@ int prctl(int option, ...) {
   va_end(ap);
   return __ftl_sysret(__builtin_syscall(__FTL_NR_prctl, option, (long)a2, (long)a3, (long)a4, (long)a5));
 }
+int personality(unsigned long persona) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_personality, (long)persona)); }
 #endif
 int sigaltstack(const struct stack_t* ss, struct stack_t* old) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_sigaltstack, (long)ss, (long)old)); }
 int memfd_create(const char* name, unsigned flags) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_memfd_create, (long)name, flags)); }
