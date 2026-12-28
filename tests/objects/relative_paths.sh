@@ -50,6 +50,17 @@ done
 echo 'enum { more = 1 };' >> "$t/c/inc/lib/sibling.h"
 if (cd "$t/c" && "$cc" one.o two.o -o p) 2> "$t/log"; then echo "a changed header was not noticed"; exit 1; fi
 grep -q 'changed after' "$t/log"
+# directories for #embed are recorded in the same way
+for d in d e; do
+    mkdir -p "$t/$d/data"; printf 7 > "$t/$d/data/seven.txt"
+    echo 'static const char text[] = {
+#embed "seven.txt"
+};
+int main() { return text[0] - 55; }' > "$t/$d/embed.cpp"
+    (cd "$t/$d" && "$cc" -ffile-compilation-dir=. --embed-dir=data -c embed.cpp -o embed.o)
+done
+cmp "$t/d/embed.o" "$t/e/embed.o"; rm -rf "$t/d"
+(cd "$t/e" && "$cc" embed.o -o embed && ./embed)
 # the compile cache notices that a directory's symbolic link points elsewhere
 unset FTLC_NOCACHE; export FTLC_CACHE_DIR="$t/cache"
 mkdir -p "$t/w/v1" "$t/w/v2"; echo 'enum { v = 1 };' > "$t/w/v1/v.h"; echo 'enum { v = 2 };' > "$t/w/v2/v.h"

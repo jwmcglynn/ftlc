@@ -1367,7 +1367,8 @@ Options parse_args(int argc, char** argv) {
         o.predefs = (o.link.unsigned_char ? "#define __CHAR_UNSIGNED__ 1\n" : "#undef __CHAR_UNSIGNED__\n") + o.predefs;
     if (o.link.no_exceptions) o.predefs.insert(0, "#undef __cpp_exceptions\n#undef __EXCEPTIONS\n");
     if (o.relative_paths) {
-        for (String& d : o.include_dirs) d = path_from_here(d);
+        for (Vec<String>* dirs : {&o.include_dirs, &embed_dirs})
+            for (String& d : *dirs) d = path_from_here(d);
         // "./": a file of the current directory, not one to look for in the include directories
         const String key = "#include \"/";
         for (usize at = 0; (at = o.predefs.find(key, at)) != String::npos; ++at) {
@@ -3611,6 +3612,7 @@ bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache:
         for (const String& d : opt.include_dirs) h.field(d);
         h.field(opt.predefs);
     }
+    for (const String& d : embed_dirs) h.field(d);
     if (const char* sde = std::getenv("SOURCE_DATE_EPOCH")) h.field("SOURCE_DATE_EPOCH"), h.field(sde);
     key = h.finish();
     pack = p.finish();
