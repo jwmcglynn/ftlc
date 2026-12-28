@@ -75,6 +75,13 @@ Type* Parser::decayed_type(const Expr* e) {
     return e->ty->kind == TypeKind::Array ? ptr(e->ty->base) : e->ty->kind == TypeKind::Func ? ptr(e->ty) : e->ty;
 }
 
+// Whether a call through a pointer to function type `to` can return what a function of type `from` returns.
+bool Parser::same_result_kind(const Type* from, const Type* to) {
+    Type *a = from->base, *b = to->base;
+    if (abi_kind(a) != abi_kind(b)) return false;
+    return abi_kind(a) != 3 || (a->kind == TypeKind::Ref && b->kind == TypeKind::Ref) || same_type(a, b);
+}
+
 bool Parser::func_has_type(Func* f, Type* fty) {
     if (!same_signature(visible_func_type(f), fty) || (fty->nx && !f->is_noexcept)) return false;
     deduce_ret_now(f);
@@ -1795,7 +1802,7 @@ bool Parser::build_fp_wide() {
 
 bool Parser::fp_served(Type* from, Type* to) {
     if (from->variadic || to->variadic) return false;
-    bool ok = from->params.size() == to->params.size() && abi_kind(from->base) == abi_kind(to->base);
+    bool ok = from->params.size() == to->params.size() && same_result_kind(from, to);
     for (usize i = 0; ok && i < from->params.size(); ++i)
         ok = abi_kind(from->params[i]) != 3 && abi_kind(from->params[i]) == abi_kind(to->params[i]);
     return ok || (fp_words(from) && fp_words(to));
@@ -1891,8 +1898,7 @@ bool Parser::build_fn_dispatchers() {
                 if (vt->variadic || (f->cls && !f->is_static)) continue;
                 usize n = vt->params.size(), m = info.fty->params.size();
                 bool ok = (info.noproto ? f->ty->params.size() == n : n == m)
-                    && abi_kind(vt->base) == abi_kind(info.fty->base)
-                    && (abi_kind(vt->base) != 3 || same_type(vt->base, info.fty->base));
+                    && same_result_kind(vt, info.fty);
                 for (usize i = 0; ok && i < n; ++i)
                     ok = abi_kind(vt->params[i]) != 3 && (i >= m || abi_kind(vt->params[i]) == abi_kind(info.fty->params[i]));
                 if (!ok && !info.noproto) ok = vt_key(vt) == sk;
@@ -2068,8 +2074,11 @@ bool Parser::build_fn_dispatchers() {
             return (open || data_arms) && !(f->cls && !f->is_static) && (info.noproto || vt_key(visible_func_type(f)) != sk);
         };
         auto fitted = [&](Func* f, Vec<Expr*> a) {
-            return abi_result(call_func(f, unknown(f) ? std::move(a) : abi_args(f->ty->params, f->hidden, a, loc), loc),
-                              info.fty->base, loc);
+            Expr* c = call_func(f, unknown(f) ? std::move(a) : abi_args(f->ty->params, f->hidden, a, loc), loc);
+            Type* want = info.fty->base;
+            if (want->kind == TypeKind::Ref && f->ty->base->kind == TypeKind::Ref)
+                return un(ExprKind::Deref, want->base, cast(addr_of(c), ptr(want->base)));
+            return abi_result(c, want, loc);
         };
         auto target_call = [&](Func* f, Func* in, bool convert) {
             if (convert) {
