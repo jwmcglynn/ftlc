@@ -11,7 +11,8 @@ Experimental: macOS 11 or later on Apple silicon (no Intel Macs, no iOS).
   it with a browser, `xattr -d com.apple.quarantine ftlc` (curl sets no quarantine attribute).
 - `-g` writes the symbol table and the types, but no function or line information yet.
 - `__attribute__((import_module("<path of a dylib or framework>"), import_name("<symbol>")))` on a declaration binds a
-  function of any system library; the system's `dlsym`, bound the same way, finds its variables and `objc_msgSend`.
+  function of any system library. `dlopen`, `dlsym`, `dlclose`, `dlerror` and `dladdr` are the system's: `dlsym` also
+  finds variables and `objc_msgSend`, but not the functions of the program itself.
 - A call through the address of a system function (from `dlsym`, or `objc_msgSend` cast to a function type) passes
   classes by value as Apple's arm64 does. With a type that it cannot pass that way, it ends the program with a message:
   one that takes `...`, a class with an alignment over 8, without members or with a union that holds a floating-point

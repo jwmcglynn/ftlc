@@ -114,6 +114,8 @@ int __darwin_sigsuspend(const unsigned*); int __darwin_sigwait(const unsigned*, 
 int __darwin_socket(int, int, int); int __darwin_socketpair(int, int, int, int*);
 int __darwin_statfs(const char*, void*); int __darwin_symlinkat(const char*, int, const char*);
 void __darwin_sync(void); long __darwin_sysconf(int);
+void* __darwin_dlopen(const char*, int); void* __darwin_dlsym(void*, const char*); int __darwin_dlclose(void*);
+char* __darwin_dlerror(void); int __darwin_dladdr(const void*, void*);
 int __darwin_sysctlbyname(const char*, void*, unsigned long*, void*, unsigned long); int __darwin_tcdrain(int);
 int __darwin_tcflow(int, int); int __darwin_tcflush(int, int); int __darwin_tcgetattr(int, void*);
 int __darwin_tcgetsid(int); int __darwin_tcsendbreak(int, int); int __darwin_tcsetattr(int, int, const void*);

@@ -459,7 +459,12 @@ const HeaderInt* find_header_int(StringView name) {
         {"LOG_LOCAL3", 152}, {"LOG_LOCAL4", 160}, {"LOG_LOCAL5", 168}, {"LOG_LOCAL6", 176}, {"LOG_LOCAL7", 184},
         {"LOG_PID", 1}, {"LOG_CONS", 2}, {"LOG_ODELAY", 4}, {"LOG_NDELAY", 8}, {"LOG_NOWAIT", 16}, {"LOG_PERROR", 32},
         {"LOCK_SH", 1}, {"LOCK_EX", 2}, {"LOCK_NB", 4}, {"LOCK_UN", 8}, {"RTLD_LAZY", 1}, {"RTLD_NOW", 2},
-        {"RTLD_NOLOAD", 4}, {"RTLD_GLOBAL", 256}, {"RTLD_LOCAL", 0}, {"RTLD_NODELETE", 4096}, {"SI_USER", 0},
+#if defined(FTL_OS_MACOS)
+        {"RTLD_NOLOAD", 16}, {"RTLD_GLOBAL", 8}, {"RTLD_LOCAL", 4}, {"RTLD_NODELETE", 128}, {"RTLD_FIRST", 256},
+#else
+        {"RTLD_NOLOAD", 4}, {"RTLD_GLOBAL", 256}, {"RTLD_LOCAL", 0}, {"RTLD_NODELETE", 4096},
+#endif
+        {"SI_USER", 0},
         {"SI_KERNEL", 128}, {"SI_QUEUE", -1}, {"SIGTTIN", 21}, {"SIGTTOU", 22}, {"NSIG", 65}, {"S_ISUID", 04000},
         {"S_ISGID", 02000}, {"S_ISVTX", 01000}, {"NI_NUMERICHOST", 1}, {"NI_NUMERICSERV", 2}, {"NI_NOFQDN", 4},
         {"NI_NAMEREQD", 8}, {"NI_DGRAM", 16}, {"NI_MAXHOST", 1025}, {"NI_MAXSERV", 32}, {"EAI_OVERFLOW", -12},

@@ -975,6 +975,11 @@ int sysctl(int* mib, unsigned words, void* old, unsigned long* n, void* v, unsig
 int sysctlbyname(const char* name, void* old, unsigned long* n, void* v, unsigned long vn) {
   return (int)__ftl_sysret(__ftl_mac_ret(__darwin_sysctlbyname(name, old, n, v, vn)));
 }
+void* dlopen(const char* file, int mode) { return __darwin_dlopen(file, mode); }
+void* dlsym(void* handle, const char* name) { return __darwin_dlsym(handle ? handle : (void*)-2, name); }
+int dlclose(void* handle) { return __darwin_dlclose(handle); }
+char* dlerror(void) { return __darwin_dlerror(); }
+int dladdr(const void* addr, Dl_info* info) { return __darwin_dladdr(addr, info); }
 __attribute__((noinline)) void __ftl_fnptr_raw_block(long id, long* regs, long words) {
   __darwin_sysctl((int*)regs, (unsigned)words, regs, (unsigned long*)regs, regs, (unsigned long)id);
 }
