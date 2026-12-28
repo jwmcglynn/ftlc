@@ -11,9 +11,10 @@ does not support gives one error (the few noted below throw at run time instead)
   No shared libraries; `dlopen` returns null, except with `-fdlopen` on x86-64 and arm64 Linux (see their target pages).
 - FTLC links only what it compiles: no prebuilt `.o`, `.a` or `.so`. Put a library's sources on the command line.
 - All source files of one command are compiled together; each header is read once.
-- A missing system header (`<sys/...>`, `<linux/...>` ...) is read as empty; `__has_include` gives 0.
+- A missing system header (`<sys/...>`, `<linux/...>` ...) is read as empty; `__has_include` gives 0. The kernel's
+  `linux/perf_event.h`, `linux/input.h` and `linux/input-event-codes.h` have to be in the include path.
 - `-f` options are a fixed list: an unknown one is an error. `-ffast-math` has no effect.
-- `-fno-exceptions` and `-fno-rtti` have no effect.
+- `-fno-rtti` has no effect. `-fno-exceptions` counts for each file.
 - Any `-mavx512*` flag enables AVX-512 F, BW, DQ and VL together.
 - On Linux and Windows executables load at a fixed address (no PIE); on Linux the stack and the heap are still
   randomized. `-D_FORTIFY_SOURCE` and `-D_GLIBCXX_ASSERTIONS` have no effect. `-fhardened` turns on heap checks,
