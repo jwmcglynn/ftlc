@@ -2923,6 +2923,10 @@ class Parser {
     Var* outer_var(u32 sym, u32 ns, Type* ty, bool tls, bool is_const, SrcLoc loc, bool undef = false, bool hide = false);
     void unit_funcs_end();
     Func* unhide_func(u32 name, Type* ty, const ParamCv& pcv);
+    bool in_unnamed_ns(u32 ns) const {
+        while (ns && nss_[ns].sym) ns = nss_[ns].parent;
+        return ns != 0;
+    }
     Vec<Pair<u32, Type*>> tu_tags_;
     Vec<Pair<u32, void*>> group_local_;
     Vec<Pair<u32, Var*>> header_statics_;

@@ -1882,7 +1882,9 @@ void Parser::undo_unit_edits(Vec<UnitUndo>& log) {
 void Parser::unit_funcs_end() {
     if (!lx_.collect_uses.empty()) tu_main_funcs_.clear();
     for (auto& [sym, f] : tu_main_funcs_) {
-        bool gone = (f->attrs & FnAttr::Internal) || (deleted_templates_ && deleted_specs_.contains(f));
+        // A header can keep an unnamed namespace open for the next file, which must not see this file's functions in it
+        bool gone = (f->attrs & FnAttr::Internal) || (deleted_templates_ && deleted_specs_.contains(f))
+            || (in_unnamed_ns(f->ns) && !tu_hdr_redeclared_.contains(f));
         if ((!gone && (tu_hdr_redeclared_.contains(f) || f->extern_c || f->c_linkage)) || f->cls || f->runtime
             || f->inst_of || f->tmpl_inst)
             continue;
