@@ -1598,6 +1598,7 @@ class Parser {
         Var* self = nullptr;
         bool default_ref = false, default_val = false;
         bool star_this = false;
+        bool block = false;  // Apple's block: what a reference refers to is not copied
         bool coro_body = false;
         Vec<Pair<Var*, bool>> explicit_caps;
         Vec<Pair<Var*, Expr*>> init_exprs;
@@ -1752,6 +1753,7 @@ class Parser {
     Expr* fp_wide_call(Expr* id, const Vec<Expr*>& args, bool sse, SrcLoc loc);
     Expr* fp_raw_call(Func* raw, Func* in, Type* rt, SrcLoc loc);
     Stmt* fp_raw_test(Func* raw, Func* in, Type* rt, SrcLoc loc);
+    Stmt* fp_raw_block_test(Func* in, Type* fty, usize first, usize args_end, SrcLoc loc);
     bool build_fp_wide();
     Func* fp_wide_[2] = {nullptr, nullptr};
     Vec<Func*> fp_wide_fns_, fp_data_fns_;
@@ -2922,11 +2924,11 @@ class Parser {
     Vec<HdrExtern> tu_hdr_externs_;
     Var* outer_var(u32 sym, u32 ns, Type* ty, bool tls, bool is_const, SrcLoc loc, bool undef = false, bool hide = false);
     void unit_funcs_end();
-    Func* unhide_func(u32 name, Type* ty, const ParamCv& pcv);
     bool in_unnamed_ns(u32 ns) const {
         while (ns && nss_[ns].sym) ns = nss_[ns].parent;
         return ns != 0;
     }
+    Func* unhide_func(u32 name, Type* ty, const ParamCv& pcv);
     Vec<Pair<u32, Type*>> tu_tags_;
     Vec<Pair<u32, void*>> group_local_;
     Vec<Pair<u32, Var*>> header_statics_;
@@ -5319,7 +5321,8 @@ class Parser {
     u32 sym_import_ = interner().intern("__import"), sym_import_kw_ = interner().intern("import");
     u32 sym_integer_pack_ = interner().intern("__integer_pack"), sym_local_label_ = interner().intern("__label__");
     u32 sym_load_ = interner().intern("__load"), sym_load_lax_ = interner().intern("__load_lax");
-    u32 sym_module_ = interner().intern("module"), sym_ret_ = interner().intern("__ret");
+    u32 sym_module_ = interner().intern("module"), sym_ret_ = interner().intern("__ret"),
+        sym_block_maker = interner().intern("__ftl_block_maker");
     u32 sym_placeholder_ = interner().intern("_");
     mutable Vec<u8> builtin_class_;
     const Token* straight_tok_ = nullptr;

@@ -1541,6 +1541,162 @@ Stmt* Parser::fp_raw_test(Func* raw, Func* in, Type* rt, SrcLoc loc) {
     else r->expr = c, s->body = r;
     return s;
 }
+// How Apple's arm64 passes a value: in general registers, as one floating-point register per part, or as an address.
+struct RawPass {
+    enum Kind : u8 { None, Words, Floats, Address } kind = None;
+    u32 part = 0;  // the size of one floating-point part
+    Vec<u32> at;   // the offsets of the parts
+};
+static bool raw_empty(const Type* t) {
+    return t->is_struct() && t->sd->complete && t->sd->fields.empty() && t->sd->unnamed_bits.empty() && t->sd->vbases.empty()
+        && !t->sd->polymorphic && std::ranges::all_of(t->sd->bases, [](const BaseSpec& b) { return raw_empty(b.ty); });
+}
+// FTLC's own classes for types that Apple's compiler builds in: _Float16, __int128, _Complex and vectors
+static bool raw_builtin(const Type* t) { return t->is_struct() && interner().name(t->sd->name).starts_with("__ftl_"); }
+static bool raw_float_parts(const Type* t, u32 off, RawPass& r) {
+    if (raw_builtin(t)) return false;
+    if (t->kind == TypeKind::Array) {
+        for (i64 k = 0; k < t->count; ++k)
+            if (!raw_float_parts(t->base, off + u32(k) * t->base->size, r)) return false;
+        return t->count > 0;
+    }
+    if (t->is_struct()) {
+        if (t->sd->is_union || !t->sd->vbases.empty() || (t->sd->fields.empty() && t->sd->bases.empty())) return false;
+        for (const BaseSpec& b : t->sd->bases)
+            if (!raw_empty(b.ty) && !raw_float_parts(b.ty, off + b.offset, r)) return false;
+        for (const Field& f : t->sd->fields)
+            if (!raw_float_parts(f.ty, off + f.offset, r)) return false;
+        return true;
+    }
+    if (t->kind == TypeKind::Ref || !t->is_float() || t->size > 8 || (r.part && r.part != t->size) || r.at.size() == 4) return false;
+    r.part = t->size, r.at.push_back(off);
+    return true;
+}
+// Whether a floating-point value or a union hides in a class whose parts are not all of one floating-point type
+static bool raw_unclear(const Type* t) {
+    while (t->kind == TypeKind::Array) t = t->base;
+    if (!t->is_struct()) return !t->is_scalar();
+    if (raw_builtin(t)) return true;
+    if (t->sd->is_union) {
+        RawPass r;
+        for (const Field& f : t->sd->fields)
+            if (raw_unclear(f.ty) || raw_float_parts(f.ty, 0, r)) return true;
+        return false;
+    }
+    return (t->sd->fields.empty() && t->sd->bases.empty())
+        || any_of(t->sd->bases, [](const BaseSpec& b) { return !raw_empty(b.ty) && raw_unclear(b.ty); })
+        || any_of(t->sd->fields, [](const Field& f) { return raw_unclear(f.ty); });
+}
+static RawPass raw_pass(const Type* t) {
+    RawPass r;
+    if (t->kind == TypeKind::Ref && !t->copy_in) return r.kind = RawPass::Words, r;
+    if (t->kind == TypeKind::Ref) t = t->base;
+    if (t->is_scalar()) {
+        if (t->size <= 8) r.kind = t->is_float() ? RawPass::Floats : RawPass::Words;
+        if (r.kind == RawPass::Floats) r.part = t->size, r.at.push_back(0);
+        return r;
+    }
+    if (!t->is_struct() || !t->sd->complete) return r;
+    if (raw_builtin(t) || raw_empty(t)) return r;
+    CallCopy copy = copy_for_calls(const_cast<Type*>(t));
+    if (copy != CallCopy::Trivial) return r.kind = copy == CallCopy::Runs ? RawPass::Address : RawPass::None, r;
+    if (t->align > 8) return r;
+    if (raw_float_parts(t, 0, r) && t->size == i64(r.part * r.at.size())) return r.kind = RawPass::Floats, r;
+    r.at.clear(), r.part = 0;
+    if (raw_unclear(t)) return r;
+    return r.kind = t->size > 16 ? RawPass::Address : RawPass::Words, r;
+}
+// Calls the system address in the id parameter with the arguments laid out in memory, for a type that passes a class or
+// more arguments than __ftl_fnptr_raw_wide takes: x0-x7, x8, d0-d7, then the stack. Null when it cannot be passed.
+Stmt* Parser::fp_raw_block_test(Func* in, Type* fty, usize first, usize args_end, SrcLoc loc) {
+    constexpr u32 x8 = 8 * 8, floats_at = 9 * 8, stack_at = 17 * 8;
+    Type* rt = fty->base;
+    RawPass ret;
+    if (rt->kind != TypeKind::Void && (ret = raw_pass(rt)).kind == RawPass::None) return nullptr;
+    Vec<RawPass> how;
+    usize room = stack_at / 8;
+    for (usize i = first; i < args_end; ++i) {
+        const Type* t = in->params[i]->ty;
+        how.push_back(raw_pass(t));
+        if (how.back().kind == RawPass::None) return nullptr;
+        room += 1 + (t->kind == TypeKind::Ref ? t->base : t)->size / 8;
+    }
+    Type* bytes = ptr(char_type);
+    Var* regs = new_temp(array(long_type, i64(room)), loc);
+    auto at = [&](Expr* p, u32 off, Type* t) {
+        return pun(un(ExprKind::Deref, t, cast(bin(ExprKind::Add, bytes, cast(p, bytes), int_lit(off, long_type, loc)), ptr(t))));
+    };
+    auto slot = [&](u32 off, Type* t) { return at(addr_of(var_ref(regs, loc)), off, t); };
+    Expr* seq = nullptr;
+    auto then = [&](Expr* e) { seq = seq ? comma(seq, e) : e; };
+    auto copy = [&](auto to, auto from, u32 n) {
+        for (u32 k = 0; k < n;) {
+            u32 left = n - k;
+            Type* t = left >= 8 ? ulong_type : left >= 4 ? uint_type : left >= 2 ? ushort_type : uchar_type;
+            then(assign(to(k, t), from(k, t)));
+            k += t->size;
+        }
+    };
+    u32 ints = 0, floats = 0, stack = 0;
+    auto on_stack = [&](u32 size, u32 align) {
+        stack = (stack + align - 1) & -align;
+        u32 off = stack_at + stack;
+        stack += size;
+        return off;
+    };
+    for (usize i = first; i < args_end; ++i) {
+        const RawPass& h = how[i - first];
+        Var* p = in->params[i];
+        bool ref = p->ty->kind == TypeKind::Ref;
+        Type* t = ref ? p->ty->base : p->ty;
+        auto part = [&](u32 off, Type* ty) { return at(addr_of(var_ref(p, loc)), off, ty); };
+        if (h.kind == RawPass::Address || (ref && !p->ty->copy_in)) {
+            then(assign(slot(ints < 8 ? 8 * ints++ : on_stack(8, 8), long_type), cast(addr_of(var_ref(p, loc)), long_type)));
+        } else if (h.kind == RawPass::Floats) {
+            Type* ft = h.part == 4 ? float_type : double_type;
+            u32 n = u32(h.at.size());
+            bool fits = floats + n <= 8;
+            u32 mem = fits ? 0 : on_stack(n * h.part, h.part);
+            for (u32 k = 0; k < n; ++k)
+                then(assign(slot(fits ? floats_at + 8 * (floats + k) : mem + k * h.part, ft), part(h.at[k], ft)));
+            floats = fits ? floats + n : 8;
+        } else if (t->is_scalar()) {
+            if (ints < 8) then(assign(slot(8 * ints++, long_type), cast(var_ref(p, loc), long_type)));
+            else {
+                u32 mem = on_stack(t->size, t->size);
+                copy([&](u32 k, Type* ty) { return slot(mem + k, ty); }, part, t->size);
+            }
+        } else {
+            u32 words = (t->size + 7) / 8;
+            bool fits = ints + words <= 8;
+            u32 mem = fits ? 8 * ints : on_stack(8 * words, 8);
+            ints = fits ? ints + words : 8;
+            copy([&](u32 k, Type* ty) { return slot(mem + k, ty); }, part, t->size);
+        }
+    }
+    auto result = [&](u32 off, Type* ty) {
+        return at(var_node(in->params[0], in->params[0]->ty, loc), off, ty);
+    };
+    bool sret = rt->is_aggregate();
+    if (ret.kind == RawPass::Address) then(assign(slot(x8, long_type), cast(var_node(in->params[0], in->params[0]->ty, loc), long_type)));
+    Vec<Expr*> args{cast(var_node(in->params[in->fp_id], long_type, loc), long_type), cast(addr_of(var_ref(regs, loc)), ptr(long_type)),
+                    int_lit((stack + 7) / 8, long_type, loc)};
+    then(call_func(runtime_func("__ftl_fnptr_raw_block"), std::move(args), loc));
+    if (sret && ret.kind == RawPass::Floats) {
+        Type* ft = ret.part == 4 ? float_type : double_type;
+        for (u32 k = 0; k < ret.at.size(); ++k) then(assign(result(ret.at[k], ft), slot(floats_at + 8 * k, ft)));
+    } else if (sret && ret.kind == RawPass::Words) {
+        copy(result, slot, rt->size);
+    }
+    Stmt* r = mk_stmt(StmtKind::Return, loc);
+    if (!sret && rt->kind != TypeKind::Void)
+        r->expr = slot(ret.kind == RawPass::Floats ? floats_at : 0, rt->kind == TypeKind::Ref ? ptr(rt->base) : rt);
+    Stmt* s = mk_stmt(StmtKind::If, loc);
+    s->expr = bin(ExprKind::Ge, int_type, cast(var_node(in->params[in->fp_id], long_type, loc), ulong_type),
+                  int_lit(0x10000, ulong_type, loc));
+    s->body = block_of({expr_stmt(cast(seq, void_type), loc), r}, loc);
+    return s;
+}
 bool Parser::build_fp_wide() {
     if (fp_cast_fns_.empty() && fp_cast_from_.empty()) return false;
     u64 in = fp_cast_fns_.size() * 31 + fp_cast_from_.size();
@@ -1790,7 +1946,8 @@ bool Parser::build_fn_dispatchers() {
             return upcast(v, cls);
         };
         auto& cls = wrapper_users_[info.wrapper ? wrap_key(info.fty) : sk];
-        bool from_data = dynamic_loading || fp_raw_.contains(sk);
+        // An address from data may reach this type by way of another function pointer type.
+        bool from_data = dynamic_loading || fp_raw_.contains(sk) || (target_os_macos && !fp_raw_.empty() && fp_open_.contains(sk));
         bool data_other = data_in && any_of(fp_data_fns_, [&](Func* f) { return vt_key(visible_func_type(f)) != sk; });
         usize to_wide = open ? !fp_wide_fns_.empty() : data_other ? 2 + fp_data_fns_.size() : 0;
         if (info.built_fns == fns.size() && info.built_cls == cls.size() && info.built_raw == from_data
@@ -1978,6 +2135,8 @@ bool Parser::build_fn_dispatchers() {
                 }
                 to->list().push_back(sw);
             }
+            if (target_os_macos && from_data && !raw_fn && !info.wrapper && !info.fty->variadic && !info.noproto)
+                if (Stmt* s = fp_raw_block_test(fn_, info.fty, first, args_end, loc)) to->list().push_back(s);
             if ((dynamic_loading || (target_os_macos && from_data && !raw_fn)) && !info.wrapper)
                 to->list().push_back(expr_stmt(cast(call_func(runtime_func("__ftl_dl_bad_call"), {}, loc), void_type), loc));
             if (info.fty->base->kind == TypeKind::Void || sret) return;

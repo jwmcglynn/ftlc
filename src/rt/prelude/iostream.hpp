@@ -1995,7 +1995,7 @@ inline void __ftl_osb_op(int op) {
   if (op) __ftl_outbuf_obj.setp(__ftl_outbuf_obj.__pb, __ftl_outbuf_obj.__pb);
 }
 inline __ftl_stdoutbuf::__ftl_stdoutbuf(int) {
-  if (!__ftl_stdout_is_tty()) setp(__b, __b + sizeof __b), __quiet = __spare = true;
+  if (!__ftl_stdout_is_tty()) setp(__b, __b + (__ftl_threaded ? 0 : sizeof __b)), __quiet = __spare = true;
   __ftl_osb_hook = __ftl_osb_op;
 }
 long __ftl_write_fd(long fd, const char* p, long n);

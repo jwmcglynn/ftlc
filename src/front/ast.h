@@ -807,5 +807,8 @@ String ubsan_type_name(const Type* t, bool cxx);
 bool obj_vol(const Expr* e);
 bool points_to_vol(const Expr* p);
 bool trivially_copyable(Type* t);
+// Whether passing a class to a function runs code of its copy or move constructor or its destructor
+enum class CallCopy : u8 { Trivial, Runs, Unsure };
+CallCopy copy_for_calls(Type* t);
 
 }

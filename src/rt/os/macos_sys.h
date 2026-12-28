@@ -98,7 +98,7 @@ int __darwin_pthread_set_qos_class_self_np(unsigned, int); unsigned __darwin_qos
 int __darwin_fsctl(const char*, unsigned long, void*, unsigned); int __darwin_gethostuuid(unsigned char*, const void*);
 int __darwin_kevent(int, const void*, int, void*, int, const void*);
 long __darwin_pthread_main_thread_np(void); long __darwin_pthread_self(void);
-int __darwin_pthread_setname_np(const char*); int __darwin_pthread_setspecific(unsigned long, const void*);
+int __darwin_pthread_setname_np(const char*); int __darwin_pthread_setspecific(unsigned long, const void*); void* __darwin_pthread_getspecific(unsigned long);
 int __darwin_pthread_sigmask(int, const unsigned*, unsigned*);
 long __darwin_pwrite(int, const void*, unsigned long, long); long __darwin_read(int, void*, unsigned long);
 long __darwin_readlinkat(int, const char*, char*, unsigned long); char* __darwin_realpath(const char*, char*);

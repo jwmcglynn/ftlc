@@ -295,8 +295,33 @@ static struct __ftl_thread* __ftl_dl_thread_create(void* (*fn)(void*), void* arg
 }
 #endif
 __thread void (*__ftl_exit_notes_run)(void);
+#if defined(__APPLE__)
+void __ftl_host_leave(void* r);
+// The start and the end of a thread that the system made, without the stack and the join of one made here
+void __ftl_thread_adopt(struct __ftl_thread* t) {
+  __ftl_self_thread = t;
+  __ftl_tid = (int)__builtin_syscall(__FTL_NR_gettid);
+  __ftl_tls_init();
+  if (__FTL_LOADP(&__ftl_dead_owners)) __ftl_me_get();
+}
+void __ftl_thread_release(void) {
+  __ftl_tls_fini();
+  __ftl_tls_dtors();
+  if (__ftl_exit_notes_run) __ftl_exit_notes_run();
+  __ftl_free_later(0);
+  if (__ftl_alloca_base)
+    __builtin_syscall(__FTL_NR_munmap, (long)__ftl_alloca_base, __ftl_alloca_cap);
+  __ftl_owner_exit();
+  __ftl_spare_put_all_at_exit();
+  for (int k = 0; k < 2; k++)
+    if (__ftl_big_cache[k]) __builtin_syscall(__FTL_NR_munmap, (long)(__ftl_big_cache[k] - 16), __ftl_big_size(__ftl_big_cache[k]) + 16);
+}
+#endif
 void __ftl_thread_exit(void* r) {
   struct __ftl_thread* t = __ftl_self_thread;
+#if defined(__APPLE__)
+  if (t && !t->fn) __ftl_host_leave(r);
+#endif
   __FTL_HANDLE(t)->result = r;
   __ftl_tls_fini();
   __ftl_tls_dtors();
