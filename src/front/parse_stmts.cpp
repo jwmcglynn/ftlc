@@ -2021,7 +2021,7 @@ Stmt* Parser::local_decl() {
                 register_live(v);
                 if (Expr* t = flush_temps(tmark)) group->list().push_back(expr_stmt(t, dloc));
                 if (accept(Tok::Comma)) continue;
-                expect(Tok::Semi);
+                if (!cond || !(is(Tok::RParen) || is(Tok::Semi))) expect(Tok::Semi);
                 return group;
             }
             if (has_vla(ty)) {
