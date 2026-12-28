@@ -1891,7 +1891,8 @@ bool Parser::build_fn_dispatchers() {
                 if (vt->variadic || (f->cls && !f->is_static)) continue;
                 usize n = vt->params.size(), m = info.fty->params.size();
                 bool ok = (info.noproto ? f->ty->params.size() == n : n == m)
-                    && abi_kind(vt->base) == abi_kind(info.fty->base);
+                    && abi_kind(vt->base) == abi_kind(info.fty->base)
+                    && (abi_kind(vt->base) != 3 || same_type(vt->base, info.fty->base));
                 for (usize i = 0; ok && i < n; ++i)
                     ok = abi_kind(vt->params[i]) != 3 && (i >= m || abi_kind(vt->params[i]) == abi_kind(info.fty->params[i]));
                 if (!ok && !info.noproto) ok = vt_key(vt) == sk;
