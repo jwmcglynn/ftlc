@@ -8,6 +8,7 @@ static void* on_thread(void* result) {
   size_t size = pthread_get_stacksize_np(pthread_self());
   qos_class_t qos = QOS_CLASS_UTILITY;
   *(int*)result = size >= 1 << 19 && size <= 1 << 21 && &here < top && &here > top - size ? pthread_set_qos_class_self_np(qos, 0) : 2;
+  if (!*(int*)result && qos_class_self() != qos) *(int*)result = 5;
   return 0;
 }
 int main(void) {

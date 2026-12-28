@@ -901,6 +901,11 @@ int sysctl(int* mib, unsigned words, void* old, unsigned long* n, void* v, unsig
   return (int)__ftl_sysret(__ftl_mac_ret(__darwin_sysctl(mib, words, old, n, v, vn)));
 }
 int sysctlbyname(const char* name, void* old, unsigned long* n, void* v, unsigned long vn) {
+int getlogin_r(char* buf, unsigned long n) { return (int)__ftl_mac_errno(__darwin_getlogin_r(buf, n)); }
+unsigned _dyld_image_count(void) { return __darwin__dyld_image_count(); }
+const char* _dyld_get_image_name(unsigned k) { return __darwin__dyld_get_image_name(k); }
+const struct mach_header* _dyld_get_image_header(unsigned k) { return (const struct mach_header*)__darwin__dyld_get_image_header(k); }
+long _dyld_get_image_vmaddr_slide(unsigned k) { return __darwin__dyld_get_image_vmaddr_slide(k); }
   return (int)__ftl_sysret(__ftl_mac_ret(__darwin_sysctlbyname(name, old, n, v, vn)));
 }
 __attribute__((noinline, cold)) void __ftl_dl_bad_call(void) {
@@ -908,3 +913,4 @@ __attribute__((noinline, cold)) void __ftl_dl_bad_call(void) {
   __darwin_write(2, (void*)s, sizeof s - 1);
   abort();
 }
+unsigned qos_class_self(void) { return __darwin_qos_class_self(); }

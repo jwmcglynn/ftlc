@@ -57,7 +57,9 @@ __FTL_SAME3(long, writev, int, const void*, int) __FTL_SAME3(int, fchown, int, u
 int* __darwin___error(void); long __darwin___getdirentries64(int, void*, unsigned long, long*);
 int __darwin___ulock_wait(unsigned, volatile void*, unsigned long, unsigned);
 int __darwin___ulock_wake(unsigned, volatile void*, unsigned long); void __darwin__exit(int);
-int __darwin__NSGetExecutablePath(char*, unsigned*); int __darwin_accept(int, void*, unsigned*);
+int __darwin__NSGetExecutablePath(char*, unsigned*); int __darwin_getlogin_r(char*, unsigned long);
+unsigned __darwin__dyld_image_count(void); const char* __darwin__dyld_get_image_name(unsigned);
+const void* __darwin__dyld_get_image_header(unsigned); long __darwin__dyld_get_image_vmaddr_slide(unsigned); int __darwin_accept(int, void*, unsigned*);
 void __darwin_arc4random_buf(void*, unsigned long); int __darwin_bind(int, const void*, unsigned);
 int __darwin_clock_getres(int, void*); int __darwin_clock_gettime(int, void*);
 int __darwin_connect(int, const void*, unsigned); int __darwin_dup2(int, int);
@@ -92,7 +94,7 @@ void* __darwin_pthread_get_stackaddr_np(long); int __darwin_pthread_getname_np(l
 int __darwin_pthread_key_create(unsigned long*, void*); int __darwin_pthread_kill(long, int);
 unsigned __darwin_pthread_mach_thread_np(long); int __darwin_pthread_main_np(void);
 int __darwin_pthread_threadid_np(long, unsigned long*); int __darwin_kqueue(void);
-int __darwin_pthread_set_qos_class_self_np(unsigned, int); int __darwin_sysctl(int*, unsigned, void*, unsigned long*, void*, unsigned long);
+int __darwin_pthread_set_qos_class_self_np(unsigned, int); unsigned __darwin_qos_class_self(void); int __darwin_sysctl(int*, unsigned, void*, unsigned long*, void*, unsigned long);
 int __darwin_fsctl(const char*, unsigned long, void*, unsigned); int __darwin_gethostuuid(unsigned char*, const void*);
 int __darwin_kevent(int, const void*, int, void*, int, const void*);
 long __darwin_pthread_main_thread_np(void); long __darwin_pthread_self(void);

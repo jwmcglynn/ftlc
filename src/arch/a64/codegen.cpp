@@ -1701,7 +1701,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             case AsmOp::Isb: a_.ins(0xD5033FDFu); break;
             case AsmOp::Nop: a_.ins(nop()); break;
             case AsmOp::Rbit: a_.ins(rbit(1, X0, X0)); break;
-            case AsmOp::VirtualTimer: a_.ins((arg ? 0xD53BE000u : 0xD53BE040u) | u32(X0)); break;
+            case AsmOp::VirtualTimer: a_.ins(arg == 2 ? mrs_tpidrro(X0) : (arg ? 0xD53BE000u : 0xD53BE040u) | u32(X0)); break;
             case AsmOp::Mfence:
             case AsmOp::Barrier: a_.ins(dmb_ish()); break;
             case AsmOp::FrameAddr: a_.ins(mov_sp(X0, FP)); break;
