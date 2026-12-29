@@ -438,6 +438,8 @@ long __FTL_NR_rt_sigaction(long sig, long act, long old, long, long, long) {
 }
 void __ftl_host_signal(int sig, void* info, void* uc);
 void __ftl_host_thread(struct __ftl_thread* t);
+void __ftl_thread_adopt(struct __ftl_thread* t);
+void __ftl_thread_release(void);
 __attribute__((noinline)) long __ftl_host_entry(long which) {
   long never = __darwin_getpid();
   if (never == -1) __ftl_host_signal((int)which, (void*)which, (void*)which);
@@ -798,23 +800,123 @@ long __FTL_NR_gettid(long, long, long, long, long, long) {
 static long __ftl_mac_pthread(int tid) { return tid == __darwin_getpid() ? __darwin_pthread_main_thread_np() : __darwin_pthread_from_mach_thread_np((unsigned)tid); }
 long __FTL_NR_tgkill(long, long tid, long sig, long, long, long) {
   long t = __ftl_mac_pthread((int)tid);
-  return t ? -__ftl_mac_errno(__darwin_pthread_kill(t, __ftl_mac_sig(sig))) : -3;
+  if (!t) return -3;
+  int e = __darwin_pthread_kill(t, __ftl_mac_sig(sig));
+  if (e == 45 && t == __darwin_pthread_self()) {
+    // The workers of a dispatch queue take no signals from pthread_kill until they allow it, as the system's abort does.
+    __darwin___pthread_workqueue_setkill(1);
+    e = __darwin_pthread_kill(t, __ftl_mac_sig(sig));
+    __darwin___pthread_workqueue_setkill(0);
+  }
+  return -__ftl_mac_errno(e);
 }
 volatile long __ftl_tls_slot;
 unsigned long __ftl_tls_key;
 int __ftl_argc;
 char** __ftl_argv;
+static unsigned long __ftl_attach_key;
+static int __ftl_attached;
+extern int __ftl_threaded;
+long __ftl_host_exit_entry(void);
 void __ftl_host_init(char* tcb, int argc, char** argv) {
   __ftl_argc = argc, __ftl_argv = argv;
+  if (__builtin_ftl_written(__ftl_attached)) {
+    __ftl_threaded = 1;
+    if (__darwin_pthread_key_create(&__ftl_attach_key, (void*)__ftl_host_exit_entry())) __darwin__exit(134);
+  }
   if (__builtin_ftl_threads_used()) {
     if (__darwin_pthread_key_create(&__ftl_tls_key, 0) || __darwin_pthread_setspecific(__ftl_tls_key, tcb)) __darwin__exit(134);
     __ftl_tls_slot = (long)__ftl_tls_key * 8;
   }
+  // These use thread-local variables, so not before the slot is known.
+  if (__builtin_ftl_written(__ftl_attached)) __FTL_OSB(1), __ftl_sin_share();
 }
 __attribute__((noinline)) void __ftl_host_thread(struct __ftl_thread* t) {
   t->host = __darwin_pthread_self();
   __darwin_pthread_setspecific(__ftl_tls_key, (char*)(((long)t - 64) & -__ftl_tls_info[3]));
   __FTL_CAS4(&t->tid, -1, (int)__darwin_pthread_mach_thread_np(__darwin_pthread_self()));
+}
+// A thread that the system made calls an exported function: gives it this program's thread-local storage until it ends.
+__attribute__((noinline)) void __ftl_host_attach(void) {
+  if (__darwin_pthread_getspecific(__ftl_tls_key)) return;
+  long tls = __ftl_tls_info[1], align = __ftl_tls_info[3], init = __ftl_tls_info[4];
+  long size = (tls + 128 + align + 4095) & ~4095L;
+  char* map = (char*)__darwin_mmap(0, (unsigned long)size, 3, 0x1002, -1, 0);
+  if ((long)map == -1) __darwin__exit(134);
+  struct __ftl_thread* t = (struct __ftl_thread*)(map + size - 64);
+  char* tcb = (char*)(((long)t - 64) & -align);
+  *(char**)tcb = tcb;
+  if (__builtin_ftl_stack_protector()) ((long*)tcb)[5] = ((long*)__ftl_tls_info[2])[5];
+  if (init) memcpy(tcb - init, (char*)__ftl_tls_info[0] + tls - init, (unsigned long)init);
+  t->map = map;
+  t->map_size = size;
+  t->tid = (int)__darwin_pthread_mach_thread_np(__darwin_pthread_self());
+  __FTL_XADD4(&__ftl_attached, 1);
+  if (__darwin_pthread_setspecific(__ftl_tls_key, tcb) || __darwin_pthread_setspecific(__ftl_attach_key, t)) __darwin__exit(134);
+  __ftl_thread_adopt(t);
+}
+__attribute__((noinline)) void __ftl_host_detach(struct __ftl_thread* t) {
+  __darwin_pthread_setspecific(__ftl_tls_key, (char*)(((long)t - 64) & -__ftl_tls_info[3]));
+  __ftl_thread_release();
+  __darwin_pthread_setspecific(__ftl_tls_key, 0);
+  __darwin_munmap(t->map, (unsigned long)t->map_size);
+}
+// pthread_exit on such a thread: the system ends it and calls __ftl_host_detach.
+__attribute__((noinline)) void __ftl_host_leave(void* r) {
+  for (;;) __darwin_pthread_exit(r);
+}
+struct __ftl_mac_block {
+  void* isa;
+  int flags, reserved;
+  void *invoke, *descriptor;
+  void (*run)(long* regs, char* stack);
+  void (*copy)(void* to, const void* from);
+  void (*drop)(void* block);
+};
+__attribute__((noinline)) void __ftl_block_called(long* regs, char* stack, long which) {
+  struct __ftl_mac_block* b = (struct __ftl_mac_block*)regs[0];
+  if (which == 0) b->run(regs, stack);
+  else if (which == 1) ((struct __ftl_mac_block*)regs[1])->copy(b, (const void*)regs[1]);
+  else b->drop(b);
+}
+struct __ftl_thread* __ftl_thread_create(void* (*fn)(void*), void* arg, long stack, unsigned long* out);
+__attribute__((noinline)) long __ftl_block_entry(long which) {
+  long never = __darwin_getpid();
+  if (never == -1) __ftl_block_called((long*)never, (char*)never, which), __ftl_host_attach(), __ftl_thread_create(0, 0, 0, 0);
+  return never + which;
+}
+// In a program that links shared libraries, function pointers are addresses in a table of entries, always mapped at the
+// same place (native_functions in the compiler). Every entry leads to __ftl_native_entry, by way of the page before.
+long __ftl_native_info[3] = {1, 1, 1};  // the table in the program's file, its size and where it goes, from macho.cpp
+__attribute__((noinline)) void __ftl_native_called(long* regs, char* stack, long address);  // made by the parser
+__attribute__((noinline)) long __ftl_native_entry(void) {
+  long never = __darwin_getpid();
+  if (never == -1) __ftl_native_called((long*)never, (char*)never, never), __ftl_host_attach(), __ftl_thread_create(0, 0, 0, 0);
+  return never;
+}
+__attribute__((noinline)) void __ftl_native_init(void) {
+  unsigned task = __darwin_task_self_trap();
+  unsigned long to = (unsigned long)__ftl_native_info[2], page = to - 16384;
+  int prot[2];
+  if (!__darwin_mach_vm_allocate(task, &page, 16384, 0)) {
+    *(long*)page = __ftl_native_entry();
+    if (!__darwin_mprotect((void*)page, 16384, 1)
+        && !__darwin_mach_vm_remap(task, &to, (unsigned long)__ftl_native_info[1], 0, 0, task, (unsigned long)__ftl_native_info[0], 0, prot, prot + 1, 0))
+      return;
+  }
+  static const char s[] = "ftlc: the addresses for the program's function pointers are taken\n";
+  __darwin_write(2, (void*)s, sizeof s - 1);
+  __darwin__exit(134);
+}
+__attribute__((noinline, cold)) void __ftl_native_bad_call(void) {
+  static const char s[] = "ftlc: a shared library called a function whose type is in no declaration that FTLC saw for the library\n";
+  __darwin_write(2, (void*)s, sizeof s - 1);
+  abort();
+}
+__attribute__((noinline)) long __ftl_host_exit_entry(void) {
+  long never = __darwin_getpid();
+  if (never == -1) __ftl_host_detach(0);
+  return never;
 }
 __attribute__((noinline)) long __ftl_clone(long stack, char*, int* ptid, int*, char*, struct __ftl_thread* t) {
   long attr[8], th;
@@ -856,6 +958,11 @@ int pthread_getattr_np(pthread_t t, pthread_attr_t* a) {
 int pthread_setname_np(const char* name) { return (int)__ftl_mac_errno(__darwin_pthread_setname_np(name)); }
 int pthread_getname_np(pthread_t t, char* buf, unsigned long n) { return (int)__ftl_mac_errno(__darwin_pthread_getname_np(__ftl_mac_pthread(__ftl_thread_tid(t)), buf, n)); }
 
+int getlogin_r(char* buf, unsigned long n) { return (int)__ftl_mac_errno(__darwin_getlogin_r(buf, n)); }
+unsigned _dyld_image_count(void) { return __darwin__dyld_image_count(); }
+const char* _dyld_get_image_name(unsigned k) { return __darwin__dyld_get_image_name(k); }
+const struct mach_header* _dyld_get_image_header(unsigned k) { return (const struct mach_header*)__darwin__dyld_get_image_header(k); }
+long _dyld_get_image_vmaddr_slide(unsigned k) { return __darwin__dyld_get_image_vmaddr_slide(k); }
 int _NSGetExecutablePath(char* buf, unsigned* n) { return __darwin__NSGetExecutablePath(buf, n); }
 unsigned long mach_absolute_time(void) { return __darwin_mach_absolute_time(); }
 unsigned pthread_mach_thread_np(pthread_t t) { return __darwin_pthread_mach_thread_np(__ftl_mac_pthread(__ftl_thread_tid(t))); }
@@ -870,6 +977,16 @@ int __ftl_mac_kevent(int kq, const void* in, int n, void* out, int room, const v
     if (e[1] >> 16 & 0x4000) e[2] = (unsigned long)__ftl_mac_errno((int)e[2]);
   return r;
 }
+void* pthread_get_stackaddr_np(pthread_t t) {
+  pthread_attr_t a;
+  return pthread_getattr_np(t, &a) ? 0 : (void*)a.__r[1];
+}
+unsigned long pthread_get_stacksize_np(pthread_t t) {
+  pthread_attr_t a;
+  return pthread_getattr_np(t, &a) ? 0 : (unsigned long)a.__stack;
+}
+typedef unsigned qos_class_t;
+unsigned qos_class_self(void) { return __darwin_qos_class_self(); }
 int pthread_set_qos_class_self_np(unsigned c, int priority) { return (int)__ftl_mac_errno(__darwin_pthread_set_qos_class_self_np(c, priority)); }
 int pthread_cond_timedwait_relative_np(pthread_cond_t* c, pthread_mutex_t* m, const struct timespec* wait) {
   struct timespec t;
@@ -904,4 +1021,17 @@ int sysctl(int* mib, unsigned words, void* old, unsigned long* n, void* v, unsig
 }
 int sysctlbyname(const char* name, void* old, unsigned long* n, void* v, unsigned long vn) {
   return (int)__ftl_sysret(__ftl_mac_ret(__darwin_sysctlbyname(name, old, n, v, vn)));
+}
+void* dlopen(const char* file, int mode) { return __darwin_dlopen(file, mode); }
+void* dlsym(void* handle, const char* name) { return __darwin_dlsym(handle ? handle : (void*)-2, name); }
+int dlclose(void* handle) { return __darwin_dlclose(handle); }
+char* dlerror(void) { return __darwin_dlerror(); }
+int dladdr(const void* addr, Dl_info* info) { return __darwin_dladdr(addr, info); }
+__attribute__((noinline)) void __ftl_fnptr_raw_block(long id, long* regs, long words) {
+  __darwin_sysctl((int*)regs, (unsigned)words, regs, (unsigned long*)regs, regs, (unsigned long)id);
+}
+__attribute__((noinline, cold)) void __ftl_dl_bad_call(void) {
+  static const char s[] = "ftlc: a call through a function pointer of a type that FTLC cannot pass to a system library\n";
+  __darwin_write(2, (void*)s, sizeof s - 1);
+  abort();
 }

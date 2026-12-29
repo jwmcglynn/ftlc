@@ -7,9 +7,12 @@ does not support gives one error (the few noted below throw at run time instead)
 
 ## Building
 
-- The output is one executable: static on Linux; on macOS and Windows it links only the system's own libraries.
-  No shared libraries; `dlopen` returns null.
-- FTLC links only what it compiles: no prebuilt `.o`, `.a` or `.so`. Put a library's sources on the command line.
+- The output is one executable: static on Linux without `-ldl`; on macOS and Windows it uses the system's own libraries.
+  FTLC writes no shared libraries, and links them only [on macOS](targets/a64-macos.md#shared-libraries-and-frameworks).
+  `dlopen` returns null, except on macOS, and with `-fdlopen` or `-ldl` on x86-64 and arm64 Linux (see their target
+  pages).
+- FTLC links only what it compiles: no prebuilt `.o`, `.a` or `.so` (a `.dylib` works on macOS). Put a library's
+  sources on the command line.
 - All source files of one command are compiled together; each header is read once.
 - A system header FTLC does not provide (`<sys/...>`, `<linux/...>` ...) is read as empty when included, and
   `__has_include` gives 0 for it; on Linux, `__has_include` gives 1 for the kernel and glibc headers the library

@@ -6,6 +6,11 @@
 typedef int kern_return_t;
 typedef struct mach_timebase_info { unsigned numer, denom; } mach_timebase_info_data_t;
 int _NSGetExecutablePath(char* buf, unsigned* n);
+struct mach_header;
+unsigned _dyld_image_count(void);
+const char* _dyld_get_image_name(unsigned k);
+const struct mach_header* _dyld_get_image_header(unsigned k);
+long _dyld_get_image_vmaddr_slide(unsigned k);
 unsigned long mach_absolute_time(void);
 int __darwin_mach_timebase_info(void* info);
 int mach_timebase_info(struct mach_timebase_info* info) { return __darwin_mach_timebase_info(info); }
@@ -31,7 +36,7 @@ int proc_pidinfo(int pid, int what, unsigned long arg, void* b, int n) { return 
 int proc_pidpath(int pid, void* b, unsigned n) { return __darwin_proc_pidpath(pid, b, n); }
 typedef int CCRNGStatus, CCCryptorStatus;
 CCRNGStatus CCRandomGenerateBytes(void* b, unsigned long n) { arc4random_buf(b, n); return 0; }
-typedef unsigned mach_port_t, mach_port_name_t, task_t, task_name_t, thread_t, thread_act_t, semaphore_t, natural_t;
+typedef unsigned task_id_token_t, mach_port_t, mach_port_name_t, task_t, task_name_t, thread_t, thread_act_t, semaphore_t, natural_t;
 typedef unsigned mach_msg_type_number_t, task_flavor_t;
 typedef int integer_t, policy_t, *task_info_t;
 typedef unsigned* thread_act_array_t;

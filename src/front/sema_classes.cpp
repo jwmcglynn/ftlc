@@ -706,6 +706,8 @@ u16 Parser::declaration_attrs(Func* f, usize from, usize to) {
                 prog_.roots.push_back(f), use(f);
                 if (target_os_windows)
                     use(runtime_func("__ftl_thread_create"));
+                if (target_os_macos)
+                    use(runtime_func("__ftl_host_attach")), use(runtime_func("__ftl_thread_create"));
             }
         }
     if (a.fn & FnAttr::Weak) made_weak(f);
@@ -9574,4 +9576,18 @@ Pair<Var*, Var*>* Parser::field_static() {
 }
 
 bool trivially_copyable(Type* t) { return trivial_copy(t); }
+static bool trivial_destruction(Type* t) {
+    t = t->elem();
+    if (!t->is_struct()) return !t->is_owning();
+    return !(t->sd->dtor && !t->sd->dtor->implicit && !t->sd->dtor->defaulted) && !t->sd->polymorphic
+        && std::ranges::all_of(t->sd->bases, [](const BaseSpec& b) { return trivial_destruction(b.ty); })
+        && std::ranges::all_of(t->sd->fields, [](const Field& f) { return trivial_destruction(f.ty); });
+}
+CallCopy copy_for_calls(Type* t) {
+    if (!trivial_destruction(t)) return CallCopy::Runs;
+    if (trivial_copy(t)) return CallCopy::Trivial;
+    Vec<const StructDef*> open;
+    bool copy = trivial_copy(t, open, SpecialMember::CopyCtor), move = trivial_copy(t, open, SpecialMember::MoveCtor);
+    return copy != move ? CallCopy::Unsure : copy ? CallCopy::Trivial : CallCopy::Runs;
+}
 }

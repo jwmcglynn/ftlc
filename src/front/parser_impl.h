@@ -1794,6 +1794,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         Var* self = nullptr;
         bool default_ref = false, default_val = false;
         bool star_this = false;
+        bool block = false;  // Apple's block: what a reference refers to is not copied
         bool coro_body = false;
         Vec<Pair<Var*, bool>> explicit_caps;
         Vec<Pair<Var*, Expr*>> init_exprs;
@@ -1946,6 +1947,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     Expr* fp_wide_call(Expr* id, const Vec<Expr*>& args, bool sse, SrcLoc loc);
     Expr* fp_raw_call(Func* raw, Func* in, Type* rt, SrcLoc loc);
     Stmt* fp_raw_test(Func* raw, Func* in, Type* rt, SrcLoc loc);
+    Stmt* fp_raw_block_test(Func* in, Type* fty, usize first, usize args_end, SrcLoc loc);
     bool build_fp_wide();
     Func* fp_wide_[2] = {nullptr, nullptr};
     Vec<Func*> fp_wide_fns_, fp_data_fns_;
@@ -3564,8 +3566,40 @@ class Parser : TokenCursor, ParseState, SoftState {
     UnorderedMap<Func*, i64> func_ids_;
     Vec<Func*> func_by_id_;
     static constexpr i64 first_func_id = 16;
+    // The program links shared libraries: its function pointers are addresses they can call.
+    const bool native_ = target_os_macos && parse_setup.libraries && parse_setup.libraries->given && !parse_setup.object;
+    // A function pointer as the number that the cases of a switch have for it
+    // (from 1, so that no function has the number that the code subtracts).
+    static constexpr i64 before_functions = native_functions - native_function_size;
+    i64 id_case(i64 id) const { return native_ ? (id - before_functions) / native_function_size : id; }
+    Expr* id_key(Expr* id);
+    Expr* raw_address(Expr* id, SrcLoc loc);
+    Stmt* raw_block_call(Func* in, Type* fty, usize first, usize args_end, Expr* address, Var* va, SrcLoc loc);
+    struct LibraryPointers {
+        bool open = false;
+        UnorderedSet<const void*> walked;
+        StringSet shapes;
+        UnorderedMap<Func*, Func*> entries;
+        Vec<Pair<i64, Func*>> cases;
+    } library_pointers_;
+    UnorderedSet<Func*> library_bound_;
+    UnorderedMap<Func*, Var*> library_objects_;
+    UnorderedMap<String, i64> library_imports_;
+    UnorderedMap<u32, Var*> library_slots_;
+    UnorderedMap<Func*, SrcLoc> class_varargs_;
+    void open_libraries();
+    String library_name(u32 name, SrcLoc loc, bool c_name) const;
+    String library_name(const Func* f) const;
+    i64 library_import(const String& name, bool weak, SrcLoc loc);
+    Var* library_slot(u32 import);
+    Var* library_object(Func* f);
+    bool bind_libraries();
+    void library_types(const Type* t);
+    Func* native_entry(Func* f);
+    bool build_native_entries();
     Func* func_of_id(i64 id) const {
-        u64 k = u64(id - first_func_id);
+        if (native_ && (id & (native_function_size - 1))) return nullptr;
+        u64 k = native_ ? u64(id - native_functions) / native_function_size : u64(id - first_func_id);
         return k < func_by_id_.size() ? func_by_id_[k] : nullptr;
     }
     usize fid_unit_start_ = 0;
@@ -4340,7 +4374,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     static bool packs_varargs(const Func* f) {
         return f->ty->variadic && (!f->cls || !f->runtime);
     }
-    Vec<Expr*> pack_varargs(Vec<Expr*> args, usize fixed, SrcLoc loc);
+    Vec<Expr*> pack_varargs(Vec<Expr*> args, usize fixed, SrcLoc loc, bool counted = false);
     Expr* rt_call(StringView name, Vec<Expr*> args, SrcLoc loc) { return call(rt(name), std::move(args), loc); }
     Expr* rt_call(HookId h, Vec<Expr*> args, SrcLoc loc) { return call(rt(h), std::move(args), loc); }
     Expr* ref_bind_addr(Expr* e, Type* rt = nullptr);
@@ -5600,7 +5634,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     u32 sym_import_ = interner().intern("__import"), sym_import_kw_ = interner().intern("import");
     u32 sym_integer_pack_ = interner().intern("__integer_pack"), sym_local_label_ = interner().intern("__label__");
     u32 sym_load_ = interner().intern("__load"), sym_load_lax_ = interner().intern("__load_lax");
-    u32 sym_module_ = interner().intern("module"), sym_ret_ = interner().intern("__ret");
+    u32 sym_module_ = interner().intern("module"), sym_ret_ = interner().intern("__ret"),
+        sym_block_maker = interner().intern("__ftl_block_maker");
     u32 sym_placeholder_ = interner().intern("_");
     mutable Vec<u8> builtin_class_;
     const Token* straight_tok_ = nullptr;

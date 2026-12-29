@@ -4,6 +4,7 @@
 #pragma once
 #include "plugin/plugin.h"
 #include "support/common.h"
+#include "support/libraries.h"
 #include "targets.h"
 
 namespace Ftl {
@@ -487,6 +488,9 @@ struct Var {
         Vec<Reloc> relocs;
         u32 reloc_count = 0;
         u8 reloc_order = 0;
+        bool fixed_address = false;  // the object is at const_value
+        u32 import = 0;              // where dyld puts an address: 1 + the index in Program::imports
+        Var* slot = nullptr;         // such a place, for the address of this object of a shared library
     };
     RareBox<Rare> rare;
 
@@ -495,6 +499,9 @@ struct Var {
     const struct Field* bf() const { return rare.get().bf; }
     Type* sb_decl_ty() const { return rare.get().sb_decl_ty; }
     Var* dtor_flag() const { return rare.get().dtor_flag; }
+    Var* slot() const { return rare.get().slot; }
+    u32 import() const { return rare.get().import; }
+    bool fixed_address() const { return rare.get().fixed_address; }
     const Vec<u8>& cdata() const { return rare.get().data; }
     const Vec<Reloc>& crelocs() const { return rare.get().relocs; }
     const Vec<u8>& data() const { return cdata(); }
@@ -767,7 +774,7 @@ struct Program {
     Vec<Var*> global_aliases;
     Vec<Pair<Func*, Var*>> weak_addrs;
     Vec<Pair<Var*, u32>> section_vars;
-    i64 fn_ids = 0, first_fn_id = 0;
+    i64 fn_ids = 0, first_fn_id = 0, fn_id_step = 1;
     Vec<Func*> fn_by_id;
     UnorderedMap<const Func*, Vec<const Func*>> fn_takers;
     struct WeakInit {
@@ -802,6 +809,10 @@ struct Program {
     Func* main = nullptr;
     Vec<Func*> roots;
     UnorderedMap<const Func*, Array<u32, 3>> host_names;
+    Vec<ImportedSymbol> imports;
+    UnorderedMap<const Func*, u32> library_calls;  // functions of shared libraries that take plain calls
+    usize native_entries = 0;
+    UnorderedMap<const Func*, i64> entry_address;  // an entry for shared libraries: the function pointer it is for
 
     Var* exc_active = nullptr;
     Var* exc_parked = nullptr;
@@ -829,5 +840,8 @@ String ubsan_type_name(const Type* t, bool cxx);
 bool obj_vol(const Expr* e);
 bool points_to_vol(const Expr* p);
 bool trivially_copyable(Type* t);
+// Whether passing a class to a function runs code of its copy or move constructor or its destructor
+enum class CallCopy : u8 { Trivial, Runs, Unsure };
+CallCopy copy_for_calls(Type* t);
 
 }

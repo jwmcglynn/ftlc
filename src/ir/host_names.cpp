@@ -6,21 +6,25 @@
 
 namespace Ftl::IR {
 
-static Function* host_wrapper(Function* f) {
+static Function* host_wrapper(Function* f, Function* attach) {
     Function* w = arena().make<Function>();
     w->name = "__ftl_export." + f->name;
     w->params = f->params, w->ret_ty = f->ret_ty, w->ret_bool = f->ret_bool;
     IRBuilder b(*w, w->new_block());
-    Inst* call = b.make(Op::Call, f->ret_ty);
-    call->callee = f;
+    Vec<Inst*> args;
     for (usize k = 0; k < f->params.size(); ++k) {
         bool narrow = arch_info.arch == Arch::A64
             && f->params[k] == Ty::I32;
         Inst* arg = w->new_inst(Op::Arg, narrow ? w->params[k] = Ty::I64 : f->params[k]);
         arg->imm = i64(k);
         w->blocks[0]->insert_at(k, arg);
-        call->ops.push_back(narrow ? b.make(Op::Trunc, Ty::I32, {arg}) : arg);
+        args.push_back(narrow ? b.make(Op::Trunc, Ty::I32, {arg}) : arg);
     }
+    if (attach) b.make(Op::Call, Ty::None)->callee = attach;
+    // made last: the call must come after the conversions of its arguments
+    Inst* call = b.make(Op::Call, f->ret_ty);
+    call->callee = f;
+    for (Inst* a : args) call->ops.push_back(a);
     if (f->ret_ty == Ty::None) b.make(Op::Ret, Ty::None);
     else b.make(Op::Ret, Ty::None, {call});
     return w;
@@ -58,7 +62,7 @@ void lower_host_names(const Program& prog, Module& mod, Function* (*irf_of)(cons
         if (!f->body && (names[0] || names[1]))
             mod.host_imports[irf] = {names[0] ? text(names[0]) : String("env"), names[1] ? text(names[1]) : irf->name};
         if (f->body && names[2]) {
-            Function* w = host_wrapper(irf);
+            Function* w = host_wrapper(irf, target_os_macos ? find_function(mod, "__ftl_host_attach") : nullptr);
             mod.funcs.push_back(w);
             mod.host_exports.push_back({w, text(names[2])});
         }

@@ -55,10 +55,15 @@ __FTL_SAME2(int, setregid, unsigned, unsigned) __FTL_SAME2(int, fchmod, int, uns
 __FTL_SAME2(int, sethostname, const char*, int) __FTL_SAME2(int, setdomainname, const char*, int)
 __FTL_SAME3(int, mprotect, void*, unsigned long, int) __FTL_SAME3(long, readv, int, const void*, int)
 __FTL_SAME3(long, writev, int, const void*, int) __FTL_SAME3(int, fchown, int, unsigned, unsigned)
-int* __darwin___error(void); long __darwin___getdirentries64(int, void*, unsigned long, long*);
+int* __darwin___error(void); unsigned __darwin_task_self_trap(void);
+int __darwin_mach_vm_allocate(unsigned, unsigned long*, unsigned long, int);
+int __darwin_mach_vm_remap(unsigned, unsigned long*, unsigned long, unsigned long, int, unsigned, unsigned long, int, int*, int*, long);
+ long __darwin___getdirentries64(int, void*, unsigned long, long*);
 int __darwin___ulock_wait(unsigned, volatile void*, unsigned long, unsigned);
 int __darwin___ulock_wake(unsigned, volatile void*, unsigned long); void __darwin__exit(int);
-int __darwin__NSGetExecutablePath(char*, unsigned*); int __darwin_accept(int, void*, unsigned*);
+int __darwin__NSGetExecutablePath(char*, unsigned*); int __darwin_getlogin_r(char*, unsigned long);
+unsigned __darwin__dyld_image_count(void); const char* __darwin__dyld_get_image_name(unsigned);
+const void* __darwin__dyld_get_image_header(unsigned); long __darwin__dyld_get_image_vmaddr_slide(unsigned); int __darwin_accept(int, void*, unsigned*);
 void __darwin_arc4random_buf(void*, unsigned long); int __darwin_bind(int, const void*, unsigned);
 int __darwin_clock_getres(int, void*); int __darwin_clock_gettime(int, void*);
 int __darwin_connect(int, const void*, unsigned); int __darwin_dup2(int, int);
@@ -91,13 +96,14 @@ int __darwin_pthread_join(long, void**); int __darwin_pthread_create(long*, cons
 long __darwin_pthread_from_mach_thread_np(unsigned); unsigned long __darwin_pthread_get_stacksize_np(long);
 void* __darwin_pthread_get_stackaddr_np(long); int __darwin_pthread_getname_np(long, char*, unsigned long);
 int __darwin_pthread_key_create(unsigned long*, void*); int __darwin_pthread_kill(long, int);
+int __darwin___pthread_workqueue_setkill(int);
 unsigned __darwin_pthread_mach_thread_np(long); int __darwin_pthread_main_np(void);
 int __darwin_pthread_threadid_np(long, unsigned long*); int __darwin_kqueue(void);
-int __darwin_pthread_set_qos_class_self_np(unsigned, int); int __darwin_sysctl(int*, unsigned, void*, unsigned long*, void*, unsigned long);
+int __darwin_pthread_set_qos_class_self_np(unsigned, int); unsigned __darwin_qos_class_self(void); int __darwin_sysctl(int*, unsigned, void*, unsigned long*, void*, unsigned long);
 int __darwin_fsctl(const char*, unsigned long, void*, unsigned); int __darwin_gethostuuid(unsigned char*, const void*);
 int __darwin_kevent(int, const void*, int, void*, int, const void*);
 long __darwin_pthread_main_thread_np(void); long __darwin_pthread_self(void);
-int __darwin_pthread_setname_np(const char*); int __darwin_pthread_setspecific(unsigned long, const void*);
+int __darwin_pthread_setname_np(const char*); int __darwin_pthread_setspecific(unsigned long, const void*); void* __darwin_pthread_getspecific(unsigned long);
 int __darwin_pthread_sigmask(int, const unsigned*, unsigned*);
 long __darwin_pwrite(int, const void*, unsigned long, long); long __darwin_read(int, void*, unsigned long);
 long __darwin_readlinkat(int, const char*, char*, unsigned long); char* __darwin_realpath(const char*, char*);
@@ -113,6 +119,8 @@ int __darwin_sigsuspend(const unsigned*); int __darwin_sigwait(const unsigned*, 
 int __darwin_socket(int, int, int); int __darwin_socketpair(int, int, int, int*);
 int __darwin_statfs(const char*, void*); int __darwin_symlinkat(const char*, int, const char*);
 void __darwin_sync(void); long __darwin_sysconf(int);
+void* __darwin_dlopen(const char*, int); void* __darwin_dlsym(void*, const char*); int __darwin_dlclose(void*);
+char* __darwin_dlerror(void); int __darwin_dladdr(const void*, void*);
 int __darwin_sysctlbyname(const char*, void*, unsigned long*, void*, unsigned long); int __darwin_tcdrain(int);
 int __darwin_tcflow(int, int); int __darwin_tcflush(int, int); int __darwin_tcgetattr(int, void*);
 int __darwin_tcgetsid(int); int __darwin_tcsendbreak(int, int); int __darwin_tcsetattr(int, int, const void*);
