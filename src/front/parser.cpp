@@ -774,7 +774,24 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
         return k > from && t[k].kind == Tok::Lt && t[k - 1].kind == Tok::KwTemplate;
     };
     auto leads_decl = [&](bool param = false) {
-        Tok k = w == from ? Tok::Semi : t[w - 1].kind;
+        usize e = w;
+        while (e > from) {
+            if (t[e - 1].kind == Tok::Ident && t[e - 1].sym == sym_nua_mark) {
+                --e;
+                continue;
+            }
+            if (e < from + 4 || t[e - 1].kind != Tok::RBrack || t[e - 2].kind != Tok::RBrack) break;
+            usize b = e - 1;
+            for (int d = 0; b > from; --b) {
+                d += t[b].kind == Tok::RBrack ? 1 : t[b].kind == Tok::LBrack ? -1 : 0;
+                if (d == 0) break;
+            }
+            if (t[b].kind != Tok::LBrack || t[b + 1].kind != Tok::LBrack) break;
+            e = b;
+        }
+        Tok k = e == from ? Tok::Semi : t[e - 1].kind;
+        if (cxx && e < w && k == Tok::Colon && e >= from + 2 && t[e - 2].kind == Tok::Ident)
+            if (StringView n = interner().name(t[e - 2].sym); n == "public" || n == "private" || n == "protected") return true;
         return k == Tok::Semi || k == Tok::LBrace || k == Tok::RBrace || (param && (k == Tok::LParen || k == Tok::Comma));
     };
     auto in_class_body = [&] {
