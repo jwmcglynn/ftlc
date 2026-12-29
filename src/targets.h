@@ -139,6 +139,8 @@ inline constexpr bool target_has_two_word_return = per_arch(true, true, true);
 inline constexpr bool target_bitfields_aapcs = per_arch(false, true, false);
 inline constexpr bool target_aggregates_word_aligned = per_arch(false, true, false);
 inline constexpr bool target_has_stack_protector = per_arch(true, false, false);
+// alloca moves the stack pointer; elsewhere it takes memory from a separate area
+inline constexpr bool target_has_stack_alloc = per_arch(true, true, false) && !target_os_windows;
 inline constexpr bool target_clear_cache_is_noop = per_arch(true, false, true);
 inline constexpr bool target_fp_to_unsigned_negative_zero = per_arch(false, true, false);
 inline constexpr bool target_default_nan_negative = per_arch(true, false, true);

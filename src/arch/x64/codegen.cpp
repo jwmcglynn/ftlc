@@ -422,6 +422,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
         if (ssp_level_ == 3) return true;
         for (const Inst* i : f_.blocks[0]->insts)
             if (i->op == Op::Alloca && (ssp_level_ == 2 || (i->imm >= 8 && i->align() <= 1))) return true;
+        for (const Inst* i : insts_of(f_))
+            if (is_asm(i, AsmOp::StackAlloc)) return true;
         return false;
     }
     u8 zext_bool_next_ = 0;
@@ -438,6 +440,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     Vec<i32> spill_off_;
     Vec<i32> alloca_off_;
     Vec<Reg> saved_regs_;
+    bool stack_alloc_ = false;
     bool omit_fp_ = false, has_calls_ = false, has_vec_ = false, has_ymm_ = false, has_zmm_ = false;
     bool ivec_insts_ = false;
     [[nodiscard]] i32 xmm_slot_bytes() const { return has_zmm_ ? 64 : has_ymm_ ? 32 : has_vec_ ? 16 : 8; }
@@ -815,7 +818,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         i64 copy_saved = 0, exits = 0;
         u64 ops[2] = {0, 0};
         u32 tys = 0;
-        bool stack_args = false, ymm = false, zmm = false, tls = false, frame_addr = false;
+        bool stack_args = false, ymm = false, zmm = false, tls = false, frame_addr = false, stack_alloc = false;
     };
     [[gnu::always_inline]] void frame_note(FrameScan& s, const Inst* i) const {
 #define FTL_FRAME_OPS(b) (b(Op::VOp) | b(Op::GlobalAddr) | b(Op::MemCopy) | b(Op::Call) | b(Op::Ret) | b(Op::Syscall))
@@ -833,7 +836,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
         } else if (op == Op::MemCopy) {
             s.copy_saved += 2 * (i->imm / 16 - i->imm / 32 - i->imm % 32 / 16);
         } else if (op == Op::Syscall) {
-            s.frame_addr |= asm_kind(i) == AsmOp::FrameAddr;
+            s.stack_alloc |= asm_kind(i) == AsmOp::StackAlloc;
+            s.frame_addr |= s.stack_alloc || asm_kind(i) == AsmOp::FrameAddr;
         } else {
             ++s.exits;
             if (op == Op::Call && has_stack_args(i)) s.stack_args = true;
@@ -854,6 +858,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         has_zmm_ |= zmm;
         has_tls_ |= s.tls;
         has_calls_ |= calls;
+        stack_alloc_ = s.stack_alloc;
         omit_fp_ = opt_ && !s.stack_args && !s.frame_addr && !keep_fp_;
         xmm15_alloc_ = !has_zmm_;
         rf_ = &x64_register_file(omit_fp_, xmm15_alloc_);
@@ -4091,6 +4096,30 @@ class FuncGen : public FuncAlloc<FuncGen> {
         else if (k == AsmOp::Pause) a_.byte(0xF3), a_.byte(0x90);
         return fence || k == AsmOp::Pause || k == AsmOp::Barrier;
     }
+    // Takes RAX bytes from the stack and gives their address in RAX. Each page is touched in turn, so that a stack
+    // overflow reaches the guard page.
+    void stack_alloc(int align) {
+        constexpr i32 page = 4096;
+        Mem top{RSP, NoReg, 1, 0};
+        a_.alu_mi(Alu::Or, top, 0, false);
+        a_.unary(Unary::Neg, RAX, true);
+        a_.alu_rr(Alu::Add, RAX, RSP, true);
+        a_.alu_ri(Alu::And, RAX, -align, true);
+        usize loop = a_.pos();
+        a_.mov_rr(RCX, RSP, true);
+        a_.alu_rr(Alu::Sub, RCX, RAX, true);
+        a_.alu_ri(Alu::Cmp, RCX, page, true);
+        a_.byte(0x76);
+        usize done = a_.pos();
+        a_.byte(0);
+        a_.alu_ri(Alu::Sub, RSP, page, true);
+        a_.alu_mi(Alu::Or, top, 0, false);
+        a_.byte(0xEB);
+        a_.byte(u8(i32(loop) - i32(a_.pos()) - 1));
+        a_.code[done] = u8(a_.pos() - done - 1);
+        a_.mov_rr(RSP, RAX, true);
+        a_.alu_mi(Alu::Or, top, 0, false);
+    }
     void emit_asm_op(AsmOp k, int size) {
         auto bytes = [&](InitList<u8> b) {
             for (u8 x : b) a_.byte(x);
@@ -4147,6 +4176,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             case AsmOp::Barrier: fence_bytes(k); break;
             case AsmOp::Trap: a_.ud2(); return;
             case AsmOp::FrameAddr: a_.mov_rr(RAX, RBP, true); return;
+            case AsmOp::StackAlloc: stack_alloc(size); return;
             case AsmOp::Blob: {
                 const String& s = mod_.strings[size & ~asm_blob_dual];
                 usize from = 0, to = s.size();
@@ -5270,7 +5300,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     }
     bool tail_frame_ok(const Inst* c) const {
         const String& name = c->callee->name;
-        if (f_.calls_setjmp || IR::returns_twice(name)) return false;
+        if (stack_alloc_ || f_.calls_setjmp || IR::returns_twice(name)) return false;
         return !allocas_escape();
     }
     [[gnu::noinline]] static bool o0_tail(const Inst* c) { return c->musttail && !o0_dispatch(c); }
