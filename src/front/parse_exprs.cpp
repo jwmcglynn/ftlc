@@ -2001,7 +2001,7 @@ Expr* Parser::finish_sizeof(Type* t, SrcLoc loc) {
     bool void_fails = t->kind == TypeKind::Void
         && !(fn_ && (fn_->inst_of || (fn_->cls && fn_->cls->sd && fn_->cls->sd->is_closure)));
     if (sfinae_ && cxx() && (t->kind == TypeKind::Func || void_fails
-                             || (t->is_struct() && t->sd && !t->sd->complete && !t->sd->lazy))) {
+                             || (t->is_struct() && t->sd && !t->sd->complete && !t->sd->lazy) || class_unseen(t))) {
         sfinae_fail_ = true;
         return int_lit(0, ulong_type, loc);
     }
