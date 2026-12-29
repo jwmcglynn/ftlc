@@ -9669,8 +9669,12 @@ bool Parser::attach_out_of_line(Func* f) {
     if (!td) return false;
     bool f_conv = interner().name(f->method).starts_with("operator ");
     static const u32 conv = interner().intern("operator ");
+    auto seen = [&](const TemplateDef* t) {
+        return unit_sees(t->pos) || any_of(t->also_at, [&](u32 at) { return unit_sees(at); });
+    };
+    bool used_elsewhere = !seen(td) || (f->use_pos && !unit_sees(f->use_pos));
     for (TemplateDef* m : td->members) {
-        if (m->outer || (!unit_sees(m->pos) && none_of(m->also_at, [&](u32 at) { return unit_sees(at); }))) continue;
+        if (m->outer || (!used_elsewhere && !seen(m))) continue;
         if (m->name != f->method && !(f->is_ctor && m->name == td->name) && !(f->method == S_dtor)
             && !(f_conv && m->name == conv))
             continue;
