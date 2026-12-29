@@ -130,6 +130,8 @@ i64 c_stdc_version = 202311;
 bool gnu89_inline = false;
 bool fcommon = false;
 const Vec<u8>* unit_contracts = nullptr;
+bool no_exceptions = false;
+const Vec<u8>* unit_no_exceptions = nullptr;
 const Vec<u8>* unit_common = nullptr;
 Vec<Pair<String, String>> macro_prefix_map;
 Vec<Pair<u32, String>> unit_base_files;

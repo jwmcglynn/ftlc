@@ -20,7 +20,7 @@ does not support gives one error (the few noted below throw at run time instead)
 - Folders of `-idirafter` come after FTLC's own headers, also after those that the system's folder has too:
   `-idirafter /usr/include` adds the headers of the system's other libraries, such as `linux/perf_event.h`.
 - `-f` options are a fixed list: an unknown one is an error. `-ffast-math` has no effect.
-- `-fno-exceptions` and `-fno-rtti` have no effect.
+- `-fno-rtti` has no effect. `-fno-exceptions` counts for each file.
 - Any `-mavx512*` flag enables AVX-512 F, BW, DQ and VL together.
 - Executables load at a fixed address on Linux unless linked with `-pie` (also `-static-pie`, `-Wl,-pie`), which
   makes a static PIE, loaded at a random address. `-fPIE` and `-fPIC` alone only define the macros. On Windows the
