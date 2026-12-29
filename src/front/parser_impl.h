@@ -1840,6 +1840,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         return interner().intern("operator " + Types::str(conv_cv_ ? Types::qual(to, conv_cv_) : to));
     }
     bool param_declarator_ = false;
+    bool typedef_declarator_ = false;  // for the next declarator, which then has a name in any case
     bool param_spec_ = false;
     bool primary_parens_ = false;
     Type* init_class_ = nullptr;
