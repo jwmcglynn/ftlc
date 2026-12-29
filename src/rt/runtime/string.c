@@ -11,6 +11,7 @@ long __ftl_str_usable(char* p) {
 }
 int __builtin_is_constant_evaluated(void);
 static inline long __ftl_str_usable_for(char* p, long c) {
+  if (__FTL_OWN_NEW) return c;
   return c <= 1024 && !__builtin_is_constant_evaluated() ? (c + 15) & ~15L : __ftl_str_usable(p);
 }
 long __ftl_um_str_usable_for(char* p, long c) {
@@ -23,7 +24,9 @@ void __ftl_str_reserve(struct __ftl_string* s, long need) {
   if (c < need + 1) c = need + 1;
   if (c < 32) c = 32;
   long len = __ftl_slen(s);
-  char* p = (char*)malloc((unsigned long)c);
+  char* p;
+  if (__FTL_OWN_NEW) p = (char*)__ftl_user_new((unsigned long)c);
+  else p = (char*)malloc((unsigned long)c);
   if (!p) __ftl_out_of_memory();
   memcpy(p, __ftl_sdata(s), (unsigned long)len);
   p[len] = 0;
@@ -33,7 +36,10 @@ void __ftl_str_reserve(struct __ftl_string* s, long need) {
   s->cap = c | (long)0x8000000000000000UL;
 }
 void __ftl_str_free(struct __ftl_string* s) {
-  if (((signed char*)s)[23] < 0) free(s->p);
+  if (((signed char*)s)[23] < 0) {
+    __FTL_CXX_FREE(s->p);
+    if (__FTL_OWN_NEW) __ftl_free_later(0);
+  }
   s->p = 0;
 #if __SIZEOF_POINTER__ == 4
   ((unsigned*)s)[1] = 0;
@@ -52,7 +58,9 @@ __attribute__((noinline)) void __ftl_str_set_slow(struct __ftl_string* s, const 
   long c = (cap + 1) * 2;
   if (c <= n) c = n + 1;
   if (c < 32) c = 32;
-  char* d = (char*)malloc((unsigned long)c);
+  char* d;
+  if (__FTL_OWN_NEW) d = (char*)__ftl_user_new((unsigned long)c);
+  else d = (char*)malloc((unsigned long)c);
   if (!d) __ftl_out_of_memory();
   memcpy(d, p, (unsigned long)n);
   d[n] = 0;
@@ -128,7 +136,7 @@ __attribute__((noinline)) void __ftl_str_append_slow(struct __ftl_string* s, con
     }
     c = need < 46 ? 46 : need + 1;
   }
-  if (o && len >= 1048576) {
+  if (o && len >= 1048576 && !__FTL_OWN_NEW) {
     long at = (unsigned long)(p - o) <= (unsigned long)len ? p - o : -1;
     char* g = (char*)realloc(o, (unsigned long)c);
     if (!g) __ftl_out_of_memory();
@@ -139,7 +147,9 @@ __attribute__((noinline)) void __ftl_str_append_slow(struct __ftl_string* s, con
     s->cap = __ftl_str_usable_for(g, c) | (long)0x8000000000000000UL;
     return;
   }
-  char* d = (char*)malloc((unsigned long)c);
+  char* d;
+  if (__FTL_OWN_NEW) d = (char*)__ftl_user_new((unsigned long)c);
+  else d = (char*)malloc((unsigned long)c);
   if (!d) __ftl_out_of_memory();
   if (o) memcpy(d, o, (unsigned long)len);
   else memcpy(d, (char*)s, 24);
@@ -178,9 +188,11 @@ __attribute__((noinline)) void __ftl_str_cat_slow(struct __ftl_string* s, const 
   long n = na + nb;
   if (n > __ftl_scap(s)) {
     long c = n + 1 < 32 ? 32 : n + 1;
-    char* p = (char*)malloc((unsigned long)c);
+    char* p;
+    if (__FTL_OWN_NEW) p = (char*)__ftl_user_new((unsigned long)c);
+    else p = (char*)malloc((unsigned long)c);
     if (!p) __ftl_out_of_memory();
-    if (s->cap < 0) free(s->p);
+    if (s->cap < 0) __FTL_CXX_FREE(s->p);
     s->p = p;
     s->cap = __ftl_str_usable_for(p, c) | (long)0x8000000000000000UL;
   }
@@ -258,17 +270,19 @@ void __ftl_str_shrink(struct __ftl_string* s) {
   char* p = s->p;
   if (n > 22) {
     if ((s->cap & 0x7fffffffffffffffL) <= n + 16) return;
-    char* q = (char*)malloc((unsigned long)n + 1);
+    char* q;
+    if (__FTL_OWN_NEW) q = (char*)__ftl_user_new((unsigned long)n + 1);
+    else q = (char*)malloc((unsigned long)n + 1);
     if (!q) return;
     memcpy(q, p, (unsigned long)n + 1);
-    free(p);
+    __FTL_CXX_FREE(p);
     s->p = q;
     s->cap = __ftl_str_usable_for(q, n + 1) | (long)0x8000000000000000UL;
     return;
   }
   __ftl_sinit(s);
   memcpy((char*)s, p, (unsigned long)n);
-  free(p);
+  __FTL_CXX_FREE(p);
   __ftl_ssetlen(s, n);
 }
 const char* __ftl_str_cstr(struct __ftl_string* s) { return __ftl_sdata(s); }

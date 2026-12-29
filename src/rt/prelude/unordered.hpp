@@ -84,7 +84,7 @@ struct hash<T> {
 //@section unordered_map unordered_set
 
 __attribute__((noinline)) inline void* __ftl_buckets(unsigned long cnt, void (*undo)(void*), void* arg) {
-  void* p = malloc(cnt * sizeof(void*));
+  void* p = (__builtin_ftl_own_new() ? (char*)__ftl_user_new(cnt * sizeof(void*)) : (char*)malloc(cnt * sizeof(void*)));
   if (!p) {
     if (undo) undo(arg);
     throw bad_alloc();
@@ -216,7 +216,7 @@ struct __ftl_otable : __ftl_value_maker<__ftl_otable<K, V, H, E, M, IB>, __ftl_c
   }
   void reindex(unsigned long cnt) {
     Node** fresh = (Node**)__ftl_buckets(cnt, nullptr, nullptr);
-    if (nb != 2) ::free(b);
+    if (nb != 2) __builtin_ftl_own_new() ? __ftl_user_delete(b) : ::free(b);
     b = fresh;
     nb = cnt;
     sh = 64 - __builtin_ctzl(cnt);
@@ -306,7 +306,7 @@ struct __ftl_otable : __ftl_value_maker<__ftl_otable<K, V, H, E, M, IB>, __ftl_c
       if (nb == 2 ? n >= tiny || ls : (unsigned long)n << ls >= nb) {
         unsigned long cnt = nb == 2 ? 16 : nb * 2;
         Node** fresh = (Node**)__ftl_buckets(cnt, drop_made, nd);
-        if (nb != 2) ::free(b);
+        if (nb != 2) __builtin_ftl_own_new() ? __ftl_user_delete(b) : ::free(b);
         b = fresh;
         nb = cnt;
         sh = 64 - __builtin_ctzl(cnt);
@@ -476,7 +476,7 @@ struct __ftl_otable : __ftl_value_maker<__ftl_otable<K, V, H, E, M, IB>, __ftl_c
   }
   ~__ftl_otable() {
     freeNodes();
-    if (nb != 2) ::free(b);
+    if (nb != 2) __builtin_ftl_own_new() ? __ftl_user_delete(b) : ::free(b);
   }
   unsigned long bucket_count() const { return nb == 2 ? tiny : nb; }
   unsigned long bucket(const K& k) const { return code(k) >> (nb == 2 ? 62 : sh); }

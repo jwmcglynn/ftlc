@@ -1882,7 +1882,7 @@ struct ConstEval {
         i64& operator[](usize k) const { return p[k]; }
     };
     enum Nat : u8 {
-        NatUnknown, NatPlain, NatOther, NatTrap, NatMalloc, NatNew, NatCalloc, NatFree, NatFenv, NatDivlu, NatUsable, NatRealloc,
+        NatUnknown, NatPlain, NatOther, NatTrap, NatMalloc, NatNew, NatNewAligned, NatCalloc, NatFree, NatFenv, NatDivlu, NatUsable, NatRealloc,
         NatCopy, NatMemset, NatStrlen, NatMemchr, NatMemcmp, NatMismatch, NatMemeq, NatFindAny, NatRfindAny, NatFindSwar,
 #if FTLC_CUDA
         NatIsConst, NatFnptr, NatMath, NatU128,
@@ -1940,6 +1940,8 @@ struct ConstEval {
         //@names-reported
         static constexpr struct { const char* name; Nat kind; } names[] = {
             {"__builtin_trap", NatTrap}, {"__builtin_unreachable", NatTrap}, {"malloc", NatMalloc}, {"__ftl_alloc", NatMalloc},
+            {"__ftl_user_new", NatMalloc}, {"__ftl_cxx_alloc", NatMalloc}, {"__ftl_cxx_aligned", NatNewAligned},
+            {"__ftl_free_later_aligned", NatFree},             {"__ftl_user_delete", NatFree}, {"__ftl_cxx_free_aligned", NatFree},
             {"__ftl_alloc_exc", NatMalloc}, {"__ftl_alloc_raw", NatMalloc}, {"__ftl_malloc_slow", NatMalloc},
             {"operator new", NatNew}, {"operator new[]", NatNew}, {"calloc", NatCalloc}, {"free", NatFree},
             {"__ftl_free_later", NatFree}, {"operator delete", NatFree}, {"operator delete[]", NatFree}, {"fegetround", NatFenv},
@@ -2048,6 +2050,11 @@ struct ConstEval {
             *out = ptr_of(new_heap_block(usize(v[0])), 0);
             return true;
         }
+        if (k == NatNewAligned && v.size() == 2) {
+            if (v[1] < 0) return limit("an allocation of a negative size");
+            *out = ptr_of(new_heap_block(usize(v[1])), 0);
+            return true;
+        }
         if (k == NatCalloc) {
             i64 size = 0;
             if (v.size() != 2 || v[0] < 0 || v[1] < 0 || __builtin_mul_overflow(v[0], v[1], &size)) return fail();
@@ -2059,6 +2066,7 @@ struct ConstEval {
             i64 data_off = p->vec_off(HookId::vec_data), cap_off = p->vec_off(HookId::vec_cap);
             i64 cap = load(v[0] + cap_off, Types::long_type);
             i64 cnt = load(v[0] + p->vec_off(HookId::vec_size), Types::long_type);
+            if (p->own_new_) v[2] &= (i64(1) << 40) - 1;
             *out = 0;
             if (!ok || v[1] <= cap) return ok;
             i64 c = regrow ? v[1] : std::max(cnt * 2, v[1]);

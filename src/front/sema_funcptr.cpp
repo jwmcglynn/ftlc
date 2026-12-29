@@ -1454,9 +1454,9 @@ Expr* Parser::assign_function(Expr* obj, Expr* c, SrcLoc loc, Expr* made) {
 Expr* Parser::alloc_zeroed(Var* p, Type* t, SrcLoc loc) {
     if (t->align <= 16)
         return assign(
-            var_ref(p, loc), cast(rt_call(HookId::rt_alloc, {int_lit(t->size ? t->size : 1, long_type)}, loc), ptr(t))
+            var_ref(p, loc), cast(rt_call(own_new_ ? "__ftl_cxx_alloc" : "__ftl_alloc", {int_lit(t->size ? t->size : 1, long_type)}, loc), ptr(t))
         );
-    Expr* a = rt_call("aligned_alloc", {int_lit(t->align, ulong_type, loc), int_lit(t->size, ulong_type, loc)}, loc);
+    Expr* a = rt_call(own_new_ ? "__ftl_cxx_aligned" : "aligned_alloc", {int_lit(t->align, ulong_type, loc), int_lit(t->size, ulong_type, loc)}, loc);
     return comma(
         assign(var_ref(p, loc), cast(a, ptr(t))),
         rt_call("memset", {cast(var_ref(p, loc), ptr(void_type)), int_lit(0, int_type), int_lit(t->size, long_type)}, loc)
@@ -1607,7 +1607,9 @@ bool Parser::build_callable_manager() {
         Expr* kill = int_lit(0, ptr(void_type), loc);
         if (!inl)
             kill = comma(
-                comma(destroy(obj(), false), rt_call("free", {var_ref(d->params[1], loc)}, loc)),
+                comma(destroy(obj(), false), own_new_ && c->align > 16
+                          ? rt_call("__ftl_cxx_free_aligned", {var_ref(d->params[1], loc), int_lit(c->align, ulong_type, loc)}, loc)
+                          : rt_call(own_new_ ? "__ftl_user_delete" : "free", {var_ref(d->params[1], loc)}, loc)),
                 int_lit(0, ptr(void_type), loc)
             );
         Expr* addr = var_ref(d->params[1], loc);

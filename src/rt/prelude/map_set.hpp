@@ -11,10 +11,11 @@ template <class A> struct pair<A, __ftl_none> {
   pair() : first() {}
   template <class U> pair(U&& a, __ftl_none) : first(static_cast<U&&>(a)) {}
 };
-template <class N> inline constexpr long __ftl_node_bytes = (long)sizeof(N) + (alignof(N) > 16 ? 1L << 20 : 0);
+// The alignment of an over-aligned node is above the size.
+template <class N> inline constexpr long __ftl_node_bytes = (long)sizeof(N) + (alignof(N) > 16 ? (long)alignof(N) << 40 : 0);
 template <class N> N* __ftl_node_make() {
   using V = remove_all_extents_t<decltype(N::kv.second)>;
-  if constexpr (alignof(N) > 16) return (N*)memset(__ftl_alloc_aligned(alignof(N), sizeof(N)), 0, sizeof(N));
+  if constexpr (alignof(N) > 16) return (N*)memset(__builtin_ftl_own_new() ? __ftl_cxx_aligned(alignof(N), sizeof(N)) : __ftl_alloc_aligned(alignof(N), sizeof(N)), 0, sizeof(N));
   else if constexpr (is_class_v<V> && !is_trivially_default_constructible_v<V>) return (N*)__ftl_node_alloc(sizeof(N));
   else return (N*)__ftl_node_take(sizeof(N));
 }
