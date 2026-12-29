@@ -531,6 +531,8 @@ bool builtin_header(StringView name, bool cxx, bool angled) {
                 || name == "debugging" || name == "contracts");
     static constexpr StringView dirs[] = {"sys/", "linux/", "asm/", "net/", "netinet/", "netpacket/", "arpa/", "bits/",
                                        "gnu/", "ext/", "experimental/", "tr1/", "rpc/", "scsi/"};
+    // The declarations here are a part of the kernel's own header, which needs nothing else that is missing here.
+    if (name == "linux/perf_event.h") return false;
     if (angled && any_of(dirs, [&](StringView d) { return name.starts_with(d); })) return true;
 #if defined(FTL_OS_MACOS)
     if (linux_header(name)) return false;
@@ -1545,9 +1547,12 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm, bool u
 #endif
     }
     if (included("limits.h") || included("climits"))
-        intm("_POSIX_ARG_MAX", 4096), intm("_POSIX_PIPE_BUF", 512), intm("PIPE_BUF", target_os_macos ? 512 : 4096);
 #if FTLC_CUDA
+        intm("_POSIX_ARG_MAX", 4096), intm("_POSIX_PIPE_BUF", 512), intm("PIPE_BUF", target_os_macos ? 512 : 4096);
     if (included("stdio.h") || included("cstdio")) text("P_tmpdir \"/tmp\"\n");
+#else
+        intm("_POSIX_ARG_MAX", 4096), intm("_POSIX_PIPE_BUF", 512), intm("PIPE_BUF", target_os_macos ? 512 : 4096),
+            intm("_POSIX_HOST_NAME_MAX", 255), intm("_POSIX_LOGIN_NAME_MAX", 9);
 #endif
 #if defined(FTL_OS_LINUX)
     if (included("malloc.h"))
@@ -1611,6 +1616,7 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm, bool u
         intm("__PDP_ENDIAN", 3412);
         intm("__BYTE_ORDER", 1234);
     }
+    if (included("asm/byteorder.h")) intm("__LITTLE_ENDIAN_BITFIELD", 1234);
     if (uapi && included("linux/version.h")) {
         fn("KERNEL_VERSION(a, b, c) (((a) << 16) + ((b) << 8) + ((c) > 255 ? 255 : (c)))\n");
         intm("LINUX_VERSION_CODE", 395276);

@@ -496,6 +496,21 @@ long __FTL_NR_wait4(long pid, long st, long o, long ru, long, long) {
   if (r > 0 && ru) __ftl_mac_rusage((struct rusage*)ru);
   return r;
 }
+long __FTL_NR_waitid(long which, long id, long info, long o, long, long) {
+  struct __ftl_mac_siginfo m;
+  siginfo_t* s = (siginfo_t*)info;
+  // Linux: WNOHANG 1, WSTOPPED 2, WEXITED 4, WCONTINUED 8, WNOWAIT 1 << 24
+  int flags = (int)(o & 1) | (o & 2 ? 8 : 0) | (int)(o & 4) | (o & 8 ? 0x10 : 0) | (o & 0x1000000 ? 0x20 : 0);
+  if (which > 2 || o & ~0x100000fL || !(o & 14)) return -22;
+  memset(&m, 0, sizeof m);
+  long r = __ftl_mac_ret(__darwin_waitid((int)which, (unsigned)id, &m, flags));
+  if (r < 0 || !s) return r;
+  memset(s, 0, sizeof *s);
+  if (!m.pid) return r;  // WNOHANG, and no child has changed
+  s->si_signo = 17, s->si_code = m.code, s->si_pid = m.pid, s->si_uid = m.uid;
+  s->si_status = m.code == 1 ? m.status : __ftl_mac_sig_out(m.status);
+  return r;
+}
 long __FTL_NR_getrusage(long who, long ru, long, long, long, long) {
   long r = __ftl_mac_ret(__darwin_getrusage(who == 1 ? 0 : (int)who, (void*)ru));
   if (!r) __ftl_mac_rusage((struct rusage*)ru);
@@ -873,11 +888,13 @@ char** backtrace_symbols(void* const* buf, int n) {
   __darwin_free(sys);
   return r;
 }
+void backtrace_symbols_fd(void* const* buf, int n, int fd) { __darwin_backtrace_symbols_fd(buf, n, fd); }
 int pthread_setname_np(const char* name) { return (int)__ftl_mac_errno(__darwin_pthread_setname_np(name)); }
 int pthread_getname_np(pthread_t t, char* buf, unsigned long n) { return (int)__ftl_mac_errno(__darwin_pthread_getname_np(__ftl_mac_pthread(__ftl_thread_tid(t)), buf, n)); }
 
 int _NSGetExecutablePath(char* buf, unsigned* n) { return __darwin__NSGetExecutablePath(buf, n); }
 unsigned long mach_absolute_time(void) { return __darwin_mach_absolute_time(); }
+unsigned pthread_mach_thread_np(pthread_t t) { return __darwin_pthread_mach_thread_np(__ftl_mac_pthread(__ftl_thread_tid(t))); }
 int pthread_threadid_np(pthread_t t, unsigned long* id) {
   return (int)__ftl_mac_errno(__darwin_pthread_threadid_np(t ? __ftl_mac_pthread(__ftl_thread_tid(t)) : 0, id));
 }
