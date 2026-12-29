@@ -2366,6 +2366,10 @@ bool Parser::build_fn_dispatchers() {
                                                                : cast(int_lit(0, int_type, loc), info.fty->base);
             to->list().push_back(return_of(zero, loc));
         };
+        auto note_other_type = [&](Func* f, Func* in) {
+            if (!f->body && !f->runtime && !unknown(f) && vt_key(visible_func_type(f)) != sk)
+                prog_.other_type_arms[in].insert(f);
+        };
         auto arm_of = [&](Func* f) {
             Func*& t = info.thunks[f];
             u8 mode = u8(1 + wide + 2 * (raw_fn != nullptr));
@@ -2384,7 +2388,7 @@ bool Parser::build_fn_dispatchers() {
             }
             fn_ = t;
             Stmt* b = mk_stmt(StmtKind::Block, loc);
-            if (f) returned(b, target_call(f, t, convert));
+            if (f) note_other_type(f, t), returned(b, target_call(f, t, convert));
             else no_function(b);
             t->body = b;
             fn_ = d;
@@ -2403,6 +2407,7 @@ bool Parser::build_fn_dispatchers() {
                 d->rare.own().fp_table.push_back({func_ids_[f], t});
                 continue;
             }
+            note_other_type(f, d);
             if (unknown(f) || other_type(f)) {
                 finish(fitted(f, make_args()), func_ids_[f]);
                 continue;

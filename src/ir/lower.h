@@ -12,6 +12,7 @@ struct UndefinedUse {
     Func* fn;
     Func* user;
     Function* irf;
+    SrcLoc at;  // Where the user names it. The syntax tree is gone when the use turns out to be an error.
 };
 
 struct LowerOptions {

@@ -780,6 +780,9 @@ struct Program {
     i64 fn_ids = 0, first_fn_id = 0, fn_id_step = 1;
     Vec<Func*> fn_by_id;
     UnorderedMap<const Func*, Vec<const Func*>> fn_takers;
+    // Per dispatcher, the targets of another function type that had no definition yet: calling one is undefined, so a
+    // program that never defines it is valid.
+    UnorderedMap<const Func*, UnorderedSet<const Func*>> other_type_arms;
     struct WeakInit {
         Var* obj;
         u32 off;
