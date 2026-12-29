@@ -201,6 +201,7 @@ int __ftl_gettid(void) {
 }
 int __ftl_live_threads = 1;
 __thread void (*__ftl_exit_notes_run)(void);
+void __ftl_host_join(struct __ftl_thread* t);
 void __ftl_thread_exit(void* r) {
   struct __ftl_thread* t = __ftl_self_thread;
   __FTL_HANDLE(t)->result = r;
@@ -285,6 +286,9 @@ static void __ftl_reap_detached(void) {
       continue;
     }
     *p = t->next_dead;
+#if defined(__APPLE__)
+    __ftl_host_join(t);
+#endif
     __ftl_stack_release(t);
   }
   __FTL_STORE4(&__ftl_reap_wait, live / 8);
@@ -300,12 +304,15 @@ struct __ftl_thread* __ftl_thread_create_stack(void* (*fn)(void*), void* arg, lo
   if (__ftl_fflush_hook) __ftl_fflush_hook();
   if (!__ftl_threaded) __FTL_OSB(1), __ftl_sin_share();
   __ftl_threaded = 1;
+#if defined(__linux__)
+  __libc_single_threaded = 0;
+#endif
   if (!stack) stack = __ftl_thread_stack;
   if (__builtin_ftl_glibc_bridge()) return __builtin_ftl_glibc_bridge_create(fn, arg, stack, out, top);
   long align = __ftl_tls_info[3];
   long g = (long)__FTL_PAGE, pm = g - 1;
 #if defined(__ftl_host_os__)
-  long flags = stack, size = (tls + 128 + align + pm) & ~pm;
+  long flags = stack, size = (tls + __FTL_THREAD_ROOM + 64 + align + pm) & ~pm;
 #else
   long flags = 0x3d0f00;
   long size = (g + (top ? 0 : stack) + tls + __FTL_THREAD_ROOM + 64 + align + pm) & ~pm;
@@ -340,10 +347,9 @@ struct __ftl_thread* __ftl_thread_create_stack(void* (*fn)(void*), void* arg, lo
   t->map = map;
   t->map_size = size;
   if (out) *out = (unsigned long)t;
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
   t->stack_top = top;
   t->stack_size = stack;
-  __libc_single_threaded = 0;
 #endif
   char* sp = (char*)((top ? top : (long)block) & ~15L);
   __FTL_XADD4(&__ftl_live_threads, 1);
@@ -367,6 +373,10 @@ void* __ftl_thread_join(struct __ftl_thread* t) {
   while ((tid = __FTL_LOAD4(&t->tid)) != 0) __builtin_syscall(__FTL_NR_futex, (long)&t->tid, 0, tid, 0, 0, 0);
   void* r = t->result;
   if (t == &__ftl_main_thread) return r;
+#if defined(__APPLE__)
+  // Before the lock: a shared library's destructor in the thread can still create a thread.
+  __ftl_host_join(t);
+#endif
   __ftl_spin_lock(&__ftl_detached_lock);
   __ftl_stack_release(t);
   __ftl_spin_unlock(&__ftl_detached_lock);
