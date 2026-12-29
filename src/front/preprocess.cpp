@@ -1572,7 +1572,7 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm, bool u
 #if !defined(FTL_OS_MACOS)
     bool joystick = uapi && included("linux/joystick.h"), input = joystick || (uapi && included("linux/input.h")),
          hidraw = uapi && included("linux/hidraw.h");
-    if (included("sys/ioctl.h") || input || hidraw || (uapi && included("linux/ioctl.h"))) {
+    if (included("sys/ioctl.h") || input || hidraw || included("asm/ioctl.h") || (uapi && included("linux/ioctl.h"))) {
         text("_IOC_NONE 0U\n_IOC_WRITE 1U\n_IOC_READ 2U\n_IOC_NRBITS 8\n_IOC_TYPEBITS 8\n_IOC_SIZEBITS 14\n"
              "_IOC_DIRBITS 2\n_IOC_NRSHIFT 0\n_IOC_TYPESHIFT 8\n_IOC_SIZESHIFT 16\n_IOC_DIRSHIFT 30\n");
         fn("_IOC(d, t, n, s) (((d) << 30) | ((t) << 8) | ((n) << 0) | ((s) << 16))\n_IO(t, n) _IOC(0U, (t), (n), 0)\n"
@@ -1716,6 +1716,18 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm, bool u
         intm("required_argument", 1);
         intm("optional_argument", 2);
     }
+}
+bool header_has_macros(StringView header) {
+    static const StringSet names = [] {
+        StringSet s;
+        header_gated_macros([&](const char* h) { return s.insert(h), false; }, [](const char*) {}, [](StringView) {},
+                            [](const char*, i64) {}, true);
+        for (const char* h : {"signal.h", "csignal", "inttypes.h", "cinttypes", "stdatomic.h", "netdb.h", "netinet/in.h",
+                              "arpa/inet.h"})
+            s.insert(h);
+        return s;
+    }();
+    return names.contains(String(header));
 }
 bool pp_header_gated_name(StringView n) {
     static const StringSet names = [] {
@@ -1961,8 +1973,8 @@ struct Preprocessor {
     usize i = 0;
     u32 sym_va_args, sym_va_opt, sym_line, sym_file, sym_defined;
     enum { BCounter, BDate, BTime, BAssert, BHasCAttr, BHasCppAttr, BPragma, BHasAttr, BBaseFile, BIncludeLevel,
-           BHasBuiltin };
-    u32 builtin_syms[BHasBuiltin + 1];
+           BHasBuiltin, BHasFeature, BHasExtension, BCount };
+    u32 builtin_syms[BCount];
     static i64 include_level(u32 at) {
         const Vec<LineMapEntry>* map = lex_options.line_map;
         const char* df = diag_file();
@@ -2062,10 +2074,10 @@ struct Preprocessor {
             }
         }
         kw_macros = macros.contains(kw_marker);
-        for (usize k = 0; k <= BHasBuiltin; ++k) {
+        for (usize k = 0; k < BCount; ++k) {
             static const char* const names[] = {"__COUNTER__", "__DATE__", "__TIME__", "assert", "__has_c_attribute",
                                                 "__has_cpp_attribute", "_Pragma", "__has_attribute", "__BASE_FILE__",
-                                                "__INCLUDE_LEVEL__", "__has_builtin"};
+                                                "__INCLUDE_LEVEL__", "__has_builtin", "__has_feature", "__has_extension"};
             builtin_syms[k] = interner().intern(names[k]);
         }
         if (in.size() > macros.size()) {
@@ -2167,7 +2179,8 @@ struct Preprocessor {
                 "__const", "__const__", "__signed", "__signed__", "__volatile", "__volatile__", "__complex", "__real",
                 "__imag",
                 "__STDC_VERSION__", "__STDC_HOSTED__", "__cplusplus", "__FILE__", "__BASE_FILE__", "__COUNTER__",
-                "__DATE__", "__TIME__", arch_int_macro, os_int_macro, "INT8_C", "INT16_C", "INT32_C", "INT64_C",
+                "__DATE__", "__TIME__", "__has_builtin", "__has_feature", "__has_extension", arch_int_macro, os_int_macro,
+                "INT8_C", "INT16_C", "INT32_C", "INT64_C",
                 "INTMAX_C", "UINT8_C", "UINT16_C", "UINT32_C", "UINT64_C", "UINTMAX_C", "__FTL_STRICT_STD",
                 "FLT_EVAL_METHOD",
                 "__ORDER_LITTLE_ENDIAN__", "__ORDER_BIG_ENDIAN__", "__ORDER_PDP_ENDIAN__", "__BYTE_ORDER__",
@@ -2194,6 +2207,9 @@ struct Preprocessor {
         }();
         return set.contains(sym);
     }
+    // Where a predefined macro goes: the table, or the list that header_macro_list collects.
+    Vec<Pair<u32, Macro>>* macro_list = nullptr;
+    Macro& macro_slot(u32 sym) { return macro_list ? macro_list->emplace_back(sym, Macro{}).second : macros[sym]; }
     void int_macro(const char* n, i64 v, bool long_lit = false) {
         Macro m;
         Token t{};
@@ -2201,7 +2217,7 @@ struct Preprocessor {
         t.ival = v;
         t.suffix = long_lit || v > 0x7fffffff ? SufLong : 0;
         m.body.push_back(t);
-        macros[interner().intern(n)] = std::move(m);
+        macro_slot(interner().intern(n)) = std::move(m);
     }
     void gnu_source(u32 name) {
         static const u32 want = static_name("_GNU_SOURCE");
@@ -2251,7 +2267,7 @@ struct Preprocessor {
             for (const Token& t : raw)
                 if (t.kind != Tok::Eof) m.body.push_back(t);
             if (!m.body.empty()) m.body[0].line_start = false;
-            macros[interner().intern(text.substr(at, open - at))] = std::move(m);
+            macro_slot(interner().intern(text.substr(at, open - at))) = std::move(m);
             at = nl + 1;
         }
     }
@@ -2264,7 +2280,7 @@ struct Preprocessor {
             if (t.kind == Tok::Eof) break;
             if (t.line_start) {
                 if (note) unit_change(t.sym);
-                m = &macros[t.sym];
+                m = &macro_slot(t.sym);
                 *m = Macro{};
                 if (note) note_macro(t.sym);
             } else {
@@ -2280,7 +2296,7 @@ struct Preprocessor {
             t.str = u32(lx.strings.size());
             lx.strings.push_back(v);
             m.body.push_back(t);
-            macros[interner().intern(n)] = std::move(m);
+            macro_slot(interner().intern(n)) = std::move(m);
         }
     }
     static constexpr const char* avx512_imm_macros =
@@ -2478,14 +2494,7 @@ struct Preprocessor {
         if (lex_options.cxx && any_of(string_users, included)) int_macro("__cpp_lib_string_udls", 201304, true);
         if (lex_options.cxx && (included("stdbool.h") || included("cstdbool")))
             int_macro("__bool_true_false_are_defined", 1);
-        if (lex_options.cxx && (included("signal.h") || included("csignal")))
-            text_macros("SIGSTKSZ " "sysconf(250)\n" "MINSIGSTKSZ SIGSTKSZ\n");
-        if (lex_options.cxx && (included("inttypes.h") || included("cinttypes"))) define_inttypes_macros(true);
-        if (lex_options.cxx && included("stdatomic.h"))
-            fn_macros("_Atomic(__x)std::atomic<__x>\n");
-        if (included("netdb.h")) text_macros("h_addr h_addr_list[0]\n");
-        if (included("netinet/in.h") || included("arpa/inet.h") || included("netdb.h"))
-            text_macros("IN6ADDR_ANY_INIT { { 0 } }\nIN6ADDR_LOOPBACK_INIT { { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 } }\n");
+        if (!macros_per_file()) header_macros(included);
         if (!lex_options.cxx) {
             auto hide = [&](const char* n) { macros.erase(interner().intern(n)); };
             if (included("inttypes.h")) define_inttypes_macros(), define_inttypes_macros(true);
@@ -2515,9 +2524,43 @@ struct Preprocessor {
                     "atomic_int_fast64_t _Atomic long\natomic_uint_fast64_t _Atomic unsigned long\n"
                     "atomic_uint_fast32_t _Atomic unsigned long\n");
         }
+    }
+    // In a program of several files, the macros of a library header belong to the files that include it.
+    static bool macros_per_file() { return lex_options.files && !lex_options.files->units.empty(); }
+    template <class I> void header_macros(I&& included) {
+        if (lex_options.cxx && (included("signal.h") || included("csignal")))
+            text_macros("SIGSTKSZ " "sysconf(250)\n" "MINSIGSTKSZ SIGSTKSZ\n");
+        if (lex_options.cxx && (included("inttypes.h") || included("cinttypes"))) define_inttypes_macros(true);
+        if (lex_options.cxx && included("stdatomic.h"))
+            fn_macros("_Atomic(__x)std::atomic<__x>\n");
+        if (included("netdb.h")) text_macros("h_addr h_addr_list[0]\n");
+        if (included("netinet/in.h") || included("arpa/inet.h") || included("netdb.h"))
+            text_macros("IN6ADDR_ANY_INIT { { 0 } }\nIN6ADDR_LOOPBACK_INIT { { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 } }\n");
         header_gated_macros(included, [&](const char* t) { text_macros(t); }, [&](StringView t) { fn_macros(t); },
                             [&](const char* n, i64 v) { int_macro(n, v); },
-                            any_of(lx.includes, [](const String& h) { return h.starts_with("linux/"); }));
+                            macros_per_file() || any_of(lx.includes, [](const String& h) { return h.starts_with("linux/"); }));
+    }
+    UnorderedMap<String, Vec<Pair<u32, Macro>>> header_macro_lists[2];
+    void define_header_macros(const String& header) {
+        // The marker works like an include guard, also for a header that a later file reuses.
+        u32 marker = interner().intern("<" + header + ">");
+        if (!open_reads.empty()) note_dep(marker, macros.contains(marker) ? "\x02" : "\x01");
+        if (macros.contains(marker)) return;
+        auto [it, added] = header_macro_lists[lex_options.cxx].try_emplace(header);
+        if (added) {
+            macro_list = &it->second;
+            header_macros([&](const char* h) { return header == h; });
+            macro_list = nullptr;
+            it->second.push_back({marker, Macro{}});
+        }
+        for (const auto& [sym, m] : it->second) {
+            unit_change(sym);
+            if (share) note_define(sym);
+            Macro& to = macros[sym] = m;
+            if (share) to.serial = ++macro_serial;
+            note_macro(sym);
+            log_change(sym);
+        }
     }
 
     bool at_line_end() const { return in[i].kind == Tok::Eof || in[i].line_start; }
@@ -3760,6 +3803,9 @@ struct Preprocessor {
             if (name.empty() && !quoted)
                 fatal(loc, "#{} expects \"FILENAME\" or <FILENAME>", String(d));
             include_named(loc, name, angle, d == "include_next");
+        } else if (d == "__ftl_header_macros") {
+            define_header_macros(lx.strings[in[i].str]);
+            skip_line();
         } else if (d == "include" || d == "include_next") {
             fatal(loc, "#{} with a computed name is not supported in library text", String(d));
         } else {
@@ -4366,7 +4412,8 @@ struct Preprocessor {
             return pragma_push_pop(seq, k);
         }
         if ((t.sym == builtin_syms[BHasCAttr] || t.sym == builtin_syms[BHasCppAttr] || t.sym == builtin_syms[BHasAttr]
-             || t.sym == builtin_syms[BHasBuiltin])
+             || t.sym == builtin_syms[BHasBuiltin] || t.sym == builtin_syms[BHasFeature]
+             || t.sym == builtin_syms[BHasExtension])
             && t.kind == Tok::Ident && k + 3 < seq.size()
             && seq[k + 1].kind == Tok::LParen && (seq[k + 2].kind == Tok::Ident || is_keyword(seq[k + 2].kind))) {
             String arg(interner().name(name_sym(seq[k + 2])));
@@ -5041,6 +5088,7 @@ struct Preprocessor {
         end_trial();
         i32 f = program_files->late(program_files->resolver, cur_file, name, angle, next);
         if (f != ProgramFiles::Builtin) return include_file(loc, f);
+        if (macros_per_file() && header_has_macros(name)) define_header_macros(name);
         Vec<Token>& v = late_builtin.emplace_back();
         ProgramFiles* was = exchange(lex_options.files, nullptr);
         String text = "#include <" + name + ">\n";
@@ -5707,6 +5755,7 @@ struct Preprocessor {
     }
     bool deps_hold(const Vec<Dep>& deps, u32 n) const {
         return std::ranges::all_of(deps, [&](const Dep& d) {
+            if (d.value == "\x07") return unit_read_of.of(read_file[d.via]) == d.via;
             bool cond = d.value.starts_with('\x06'), has = d.via && unit_read_of.of(read_file[d.via]);
             if (cond ? !has : has && !branch_guarded(read_file[d.via])) return true;
             String v = d.sym == builtin_syms[BCounter] ? std::to_string(next_counter) : value_of(d.sym);
@@ -5714,6 +5763,27 @@ struct Preprocessor {
             if (want == "\x03") return v == "\x01" || v == first_value(n, d.sym);
             return v == want || (want == "\x02" && v != "\x01");
         });
+    }
+    // Whether reading n's file again now would give what n gave, for a file that was read before.
+    bool same_again(u32 n) const {
+        auto it = read_deps.find(n);
+        return it == read_deps.end() || std::ranges::all_of(it->second, [&](const Dep& d) {
+            if (d.value == "\x07") return true;
+            bool cond = d.value.starts_with('\x06');
+            if (cond && !(d.via && unit_read_of.of(read_file[d.via]))) return true;
+            String v = d.sym == builtin_syms[BCounter] ? std::to_string(next_counter) : value_of(d.sym);
+            StringView want = StringView(d.value).substr(cond);
+            if (want == "\x03") return v == "\x01" || v == first_value(n, d.sym);
+            return v == want || (want == "\x02" && v != "\x01");
+        });
+    }
+    // The open reads from `from` on hold only in a file that has read n before them.
+    void note_need(u32 n, usize from) {
+        for (usize k = open_reads.size(); k-- > from;) {
+            Vec<String>& noted = open_reads[k].dep_keys[n];
+            if (std::ranges::contains(noted, "\x07")) return;
+            noted.push_back("\x07"), open_reads[k].deps.push_back({0, n, "\x07"});
+        }
     }
     bool has_pragma_once(u32 file) {
         u32 id = program_files->id[file];
@@ -5909,11 +5979,20 @@ struct Preprocessor {
             for (auto [sym, s] : it->second)
                 if (macro_state(sym) != s) unsure_after(sym, ~0u);
     }
+    // The first open read that has not read the file itself: those before it have.
+    usize reads_within(u32 id) const {
+        usize k = open_reads.size();
+        while (k > 0 && !open_reads[k - 1].included.contains(id)) --k;
+        return k;
+    }
     void share_read(u32 n) {
         if (!open_reads.empty()) reads_inside[open_reads.back().n].push_back(n);
         have_read(n);
         if (auto d = open_reads.empty() ? read_deps.end() : read_deps.find(n); d != read_deps.end())
-            for (const Dep& e : d->second) note_dep(e.sym, e.value, e.via ? e.via : n, n);
+            for (const Dep& e : d->second) {
+                if (e.value != "\x07") note_dep(e.sym, e.value, e.via ? e.via : n, n);
+                else note_need(e.via, reads_within(read_file[e.via]));
+            }
         bool top = cond_now() == 0;
         if (!open_reads.empty() && top) read_nested[open_reads.back().n].push_back(n);
         ++share_stamp;
@@ -5990,6 +6069,7 @@ struct Preprocessor {
                 return true;
             }
         if (program_files->id[cur_file] == id) return true;
+        usize within = reads_within(id);
         for (OpenRead& r : open_reads) r.included.insert(id);
         ReadGuard& rg = read_guard_of(file);
         u32 g = rg.plain ? rg.sym : 0, bg = rg.plain ? 0 : rg.sym;
@@ -6018,6 +6098,7 @@ struct Preprocessor {
             for (OpenRead& r : open_reads) r.kept = false;
         if (n) unsure_from(n);
         if (n) {
+            if (skip && within < open_reads.size() && !same_again(n)) note_need(n, within);
             reuse(n, guard);
             share_read(n);
         }

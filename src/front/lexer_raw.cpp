@@ -10,6 +10,7 @@ namespace Ftl {
 
 namespace {
 
+bool header_has_macros(StringView header);
 constexpr u32 kw_base = u32(Tok::KwInt);
 enum : u8 { SufHashHash = 1 };
 enum : u8 { SufDigraph = 2 };
@@ -1198,6 +1199,12 @@ struct RawLexer {
     void header_identity_macros(const Token& at) {
         StringView h = out.includes.back();
         bool c = !cxx_here();
+        if (lex_options.files && !lex_options.files->units.empty() && header_has_macros(h)) {
+            define_line(at, "x");
+            toks.back().kind = Tok::StrLit, toks.back().str = u32(out.strings.size());
+            toks[toks.size() - 2].sym = intern_name("__ftl_header_macros");
+            out.strings.emplace_back(h);
+        }
         if (h == "setjmp.h") {
             define_line(at, "_setjmp setjmp");
             define_line(at, "_longjmp longjmp");
