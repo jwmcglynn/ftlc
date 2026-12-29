@@ -30,6 +30,8 @@ treat them as source; only `ftlc` can link them. To share a program without its 
 The link reads the headers again, and an object whose header changed must be compiled again. With `-c -fembed-headers`
 the objects carry their headers, so that the link needs no other file, as build systems expect. Objects between
 `-Wl,--start-lib` and `-Wl,--end-lib` are linked as if they were in an archive: only when something needs them.
+`ftlc ar rcs lib.a util.o` writes an archive with exactly these members; it does not add to an archive that exists.
+
 ## Speed
 
 ```sh
