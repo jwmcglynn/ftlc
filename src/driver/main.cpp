@@ -235,6 +235,7 @@ struct LinkFlags {
     bool unsigned_char = !Ftl::arch_info.char_signed;
     bool debug = false;
     bool ssp = false, ssp_strong = false, ssp_all = false;
+    bool dlopen = false;
     bool hardened = false;
     bool common = false;
     bool frame_pointer = false;
@@ -268,7 +269,7 @@ struct Options {
     u32 quote_count = 0;
     u32 after_count = 0;
     u32 system_from = 0;
-    bool relative_paths = false, embed_headers = false;
+    bool relative_paths = false, no_dlopen = false, embed_headers = false;
     bool level_default = false;
     bool level_given = false;
     bool deps_only = false;
@@ -549,7 +550,9 @@ String target_topic() {
         "\toption turns on F, BW, DQ and VL)\n"
         "-mprefer-vector-width=<n>\n"
         "\tthe widest vectors the optimizer uses\n"
-        "-fx87-long-double\tlong double is the x87 80-bit type\n",
+        "-fx87-long-double\tlong double is the x87 80-bit type\n"
+        "-fdlopen\tLinux: load glibc and let dlopen open shared\n"
+        "\tlibraries, such as graphics drivers; -ldl turns it on\n",
         "-march=<cpu>\tthe code is for ARMv8.0 and uses LSE atomics where the CPU\n"
         "\thas them; armv8.1-a or newer, or +lse: LSE only\n",
         String("-mexec-model=reactor\tbuild a module without main: the host calls\n"
@@ -865,6 +868,7 @@ bool takes_value(StringView a) {
     return a == "-o" || a == "-x" || a == "-I" || a == "-j" || a == "-l" || a == "-L" || a == "-MF" || a == "-MT" || a == "-MQ"
         || a == "-isystem" || a == "-iquote" || a == "-idirafter" || a == "-D" || a == "-U" || a == "-include"
         || a == "--color" || a == "--colour" || a == "-Xlinker" || a == "-Xassembler" || a == "--param"
+        || a == "-fdebug-compilation-dir"
         || a == "--pgo-train" || a == "--embed-directory"
         || (Ftl::target_os_macos && (a == "-arch" || a == "-isysroot"));
 }
@@ -899,7 +903,7 @@ Options parse_args(int argc, char** argv) {
     bool unknown_warning_off = false;
     bool verbose = false;
     bool level_given = false;
-    bool ssp_given = false;
+    bool ssp_given = false, dlopen_given = false, all_static = false;
     String pic_option;
     bool trapv = false;
     i64 cxx_year = 0;
@@ -1048,6 +1052,11 @@ Options parse_args(int argc, char** argv) {
             o.link.ssp_all = a == "-fstack-protector-all";
             if (!Ftl::target_has_stack_protector && a[2] != 'n' && !contains(ignored_hardening, a))
                 ignored_hardening.push_back(a);
+        } else if (a == "-fdlopen" || a == "-fno-dlopen") {
+            dlopen_given = true;
+            o.link.dlopen = a == "-fdlopen";
+            if (o.link.dlopen && !Ftl::target_has_dlopen)
+                option_error("FTLC does not support '%s' on this target", a.c_str());
         } else if (a == "-fhardened") o.link.hardened = true;
         else if (a.starts_with("-fsanitize") || a.starts_with("-fno-sanitize"))
             sanitize_option(a);
@@ -1123,12 +1132,15 @@ Options parse_args(int argc, char** argv) {
                                             || a == "-mno-avx256-split-unaligned-load"
                                             || a == "-mno-avx256-split-unaligned-store")))
             continue;
-        else if (Ftl::target_can_pie && (a == "-pie" || a == "-static-pie" || a == "-no-pie")) o.link.pie = a[1] != 'n';
+        else if (Ftl::target_can_pie && (a == "-pie" || a == "-static-pie" || a == "-no-pie"))
+            o.link.pie = a[1] != 'n', all_static |= a == "-static-pie";
         else if ((a == "-pie" || a == "-static-pie") && !Ftl::target_os_macos)
             note_no_effect(a + " has no effect: FTLC's executables load at a fixed address");
         else if (a.starts_with("-g") || a == "-pipe" || a.starts_with("-pedantic") || a == "-m64" || a == "-rdynamic"
-                 || a == "-no-pie" || a.starts_with("-static"))
+                 || a == "-no-pie" || a.starts_with("-static")) {
+            all_static |= a == "-static";
             continue;
+        }
         else if (a.starts_with("-x") && (a.size() > 2 || i + 1 < argc)) {
             String l = a.size() > 2 ? a.substr(2) : String(argv[++i]);
             if (l == "c" || l == "c-header" || l == "cpp-output") o.lang = Options::Lang::C;
@@ -1294,6 +1306,12 @@ Options parse_args(int argc, char** argv) {
     if (o.link.wrapv) Ftl::sanitize.checks &= ~(Ftl::SanSignedOverflow | Ftl::SanShiftBase);
     else if (trapv) Ftl::sanitize.checks |= Ftl::SanSignedOverflow, Ftl::sanitize.abort |= Ftl::SanSignedOverflow;
     if (o.link.hardened && !ssp_given) o.link.ssp_strong = true;
+    if (Ftl::target_has_dlopen && !dlopen_given && !all_static && !o.compile_only)
+        o.link.dlopen = any_of(o.libs, [](const Pair<usize, String>& l) {
+            return l.second == "dl" || l.second.starts_with(":libdl.so");
+        });
+    // also for objects compiled with -fdlopen
+    o.no_dlopen = dlopen_given ? !o.link.dlopen : all_static;
     if (!pic_option.empty() && !o.link.pie && !Ftl::target_os_macos)
         note_no_effect(pic_option + (Ftl::target_can_pie ? " only defines its macros: -pie makes a position-independent executable"
                                                          : " has no effect: FTLC's executables load at a fixed address"));
@@ -1955,7 +1973,7 @@ constexpr LinkFlagField link_flag_fields[] = {
     {"uchar", &LinkFlags::unsigned_char, false}, {"debug", &LinkFlags::debug, false},
     {"ssp", &LinkFlags::ssp, false},             {"sspstrong", &LinkFlags::ssp_strong, false},
     {"sspall", &LinkFlags::ssp_all, false},      {"hardened", &LinkFlags::hardened, false},
-    {"common", &LinkFlags::common, false},
+    {"common", &LinkFlags::common, false},       {"dlopen", &LinkFlags::dlopen, false},
     {"fp", &LinkFlags::frame_pointer, false},
 };
 
@@ -1965,6 +1983,7 @@ void code_flags(const Options& opt) {
     Ftl::stack_protector = Ftl::target_has_stack_protector ? (l.ssp_all ? 3 : l.ssp_strong ? 2 : l.ssp ? 1 : 0) : 0;
     Ftl::plain_char_signed = !l.unsigned_char, Ftl::signed_wrap = l.wrapv;
     Ftl::rounding_math = l.rounding_math;
+    Ftl::dynamic_loading = l.dlopen;
 }
 
 bool runtime_library(StringView n) {
@@ -3205,6 +3224,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
             for (const LinkFlagField& f : link_flag_fields)
                 if (u.link.*f.flag != LinkFlags{}.*f.flag) opt.link.*f.flag = u.link.*f.flag;
         }
+        if (opt.no_dlopen) opt.link.dlopen = false;
         code_flags(opt);
         opt.input = (u0.shown.empty() ? u0.path : u0.shown).c_str();
         every_header = !pull_units(*units, plan, main_lines);
@@ -3646,7 +3666,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     co.symbols = opt.assembly;
     co.stack_protector = Ftl::stack_protector;
     co.frame_pointer = opt.link.frame_pointer;
-    co.pie = opt.link.pie;
+    co.pie = opt.link.pie && !opt.link.dlopen;  // glibc's loader gets a program with a fixed address
     Backend::Executable exe(co);
     bool inline_notes = opt.opt_level > 0 && warn_on(Warn::Perf);
     if (inline_notes) IR::collect_inline_notes(true);

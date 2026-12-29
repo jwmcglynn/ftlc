@@ -167,6 +167,56 @@ struct SymbolData {
 #include "os/windows/pe.h"
 #endif
 
+namespace {
+
+#if defined(FTL_ARCH_A64)
+constexpr char elf_loader[] = "/lib/ld-linux-aarch64.so.1";
+constexpr u64 elf_abs64_reloc = 257;
+#else
+constexpr char elf_loader[] = "/lib64/ld-linux-x86-64.so.2";
+constexpr u64 elf_abs64_reloc = 1;
+#endif
+constexpr char elf_names[] = "\0libc.so.6\0libdl.so.2\0libpthread.so.0\0dlsym";
+constexpr usize dynamic_entries = 13;
+
+struct DynamicSection {
+    u64 addr = 0;
+    usize names = 0, symbols = 0, relocs = 0, table = 0;
+};
+
+DynamicSection place_dynamic(Vec<u8>& data, u64 data_addr) {
+    while ((data_addr + data.size()) % 16) data.push_back(0);
+    DynamicSection d;
+    d.addr = data_addr + data.size();
+    d.names = sizeof elf_loader;
+    d.symbols = (d.names + sizeof elf_names + 7) & ~usize{7};
+    d.relocs = d.symbols + 2 * 24;
+    d.table = d.relocs + 24;
+    data.resize(data.size() + d.table + dynamic_entries * 16, 0);
+    return d;
+}
+
+void fill_dynamic(
+    Vec<u8>& data, u64 data_addr, const DynamicSection& d, const IR::Module& m, const Vec<u64>& glob_addr,
+    const Vec<u8>& glob_live
+) {
+    u8* base = data.data() + (d.addr - data_addr);
+    auto put = [&](usize at, auto... v) { ((std::memcpy(base + at, &v, sizeof v), at += sizeof v), ...); };
+    std::memcpy(base, elf_loader, sizeof elf_loader);
+    std::memcpy(base + d.names, elf_names, sizeof elf_names);
+    put(d.symbols + 24, u32{38}, u8{0x12}, u8{0}, u16{0}, u64{0}, u64{0});
+    u64 slot = 0;
+    for (usize i = 0; i < m.globals.size(); ++i)
+        if (glob_live[i] && m.globals[i].name == "__ftl_dl_dlsym") slot = glob_addr[i];
+    if (slot) put(d.relocs, slot, u64{1} << 32 | elf_abs64_reloc, u64{0});
+    enum : u64 { Needed = 1, Strtab = 5, Symtab = 6, Rela = 7, RelaSz = 8, RelaEnt = 9, StrSz = 10, SymEnt = 11, Debug = 21, BindNow = 24 };
+    put(d.table, u64{Needed}, u64{1}, u64{Needed}, u64{11}, u64{Needed}, u64{22}, u64{Strtab}, d.addr + d.names, u64{Symtab}, d.addr + d.symbols,
+        u64{Rela}, d.addr + d.relocs, u64{RelaSz}, u64{slot ? 24u : 0u}, u64{RelaEnt}, u64{24}, u64{StrSz},
+        u64{sizeof elf_names}, u64{SymEnt}, u64{24}, u64{BindNow}, u64{0}, u64{Debug}, u64{0});
+}
+
+}
+
 [[gnu::always_inline]] static inline void mark_live(const LinkImage& img, const IR::Module& m, Vec<u8>& glob_live,
                                                    Vec<u8>& str_live) {
     Vec<i32> work;
@@ -224,7 +274,7 @@ StartFixups start_fixups(const LinkImage& img, const IR::Module& m) {
 void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     const u64 image_base = img.pie ? 0 : fixed_image_base;
     const StartFixups need = start_fixups(img, m);
-    const u16 headers = u16(4 + img.pie + need.relocates() + 2 * need.relro);
+    const u16 headers = u16(4 + 3 * dynamic_loading + img.pie + need.relocates() + 2 * need.relro);
     usize text_align = max<usize>(img.code_align, 16);
     usize text_off = target_os_windows ? page : (64 + headers * 56 + text_align - 1) & ~(text_align - 1);
     usize text_end = text_off + img.code_size;
@@ -321,6 +371,8 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     std::memcpy(data.data() + (tcb_addr - data_addr), &tcb_addr, 8);
     u64 tls_image = data_addr + data.size() - (tls_size - tls_init);
     data.resize(data.size() + tls_init, 0);
+    DynamicSection dyn;
+    if (dynamic_loading) dyn = place_dynamic(data, data_addr);
     const bool syms = img.debug || img.symbols || debug_env().syms != nullptr;
     Relative relative;
     u64 relr_addr = 0, rela_addr = 0, dynamic_addr = 0;
@@ -369,6 +421,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
             std::memcpy(image_at(glob_addr[i]), info, 40);
             break;
         }
+    if (dynamic_loading) fill_dynamic(data, data_addr, dyn, m, glob_addr, glob_live);
     if (need.relocates()) {
         auto put = [&, to = image_at(relr_addr)](auto... v) mutable { ((std::memcpy(to, &v, 8), to += 8), ...); };
         for (u64 v : relative.relr) put(v);
@@ -399,6 +452,8 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         if (v != i32(v)) fatal("{} too large for 32-bit addressing", what);
         patch32(at, u32(v));
     };
+    // The end of the thread variables on x86-64; on arm64 with -fdlopen, the loader has them above the thread pointer.
+    const u64 tp = dynamic_loading && arch_info.arch == Arch::A64 ? tls_start - ((16 + tls_align - 1) & ~u64(tls_align - 1)) : tcb_addr;
     for (const Reloc& r : img.relocs) {
         switch (r.kind) {
             case RelocKind::A64Call26: {
@@ -412,16 +467,16 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
             case RelocKind::A64MovAbs32:
             case RelocKind::A64MovTpOff32: {
                 u64 addr = (r.is_string ? str_addr[r.index] : glob_addr[r.index]) + u64(r.addend);
-                if (r.kind == RelocKind::A64MovTpOff32 && i64(addr - tcb_addr) != i32(addr - tcb_addr))
+                if (r.kind == RelocKind::A64MovTpOff32 && i64(addr - tp) != i32(addr - tp))
                     fatal("thread-local data too large for 32-bit addressing");
-                u32 v = r.kind == RelocKind::A64MovTpOff32 ? u32(addr - tcb_addr) : u32(addr);
+                u32 v = r.kind == RelocKind::A64MovTpOff32 ? u32(addr - tp) : u32(addr);
                 if (r.kind == RelocKind::A64MovAbs32 && addr > 0xffffffff) fatal("data segment too large for absolute addressing");
                 patch_or(r.at, (v & 0xFFFF) << 5);
                 patch_or(r.at + 4, (v >> 16) << 5);
                 break;
             }
             case RelocKind::A64TpSub12: {
-                u64 below = tcb_addr - glob_addr[r.index];
+                u64 below = tp - glob_addr[r.index];
                 u32 w, before;
                 std::memcpy(&w, img.code + r.at, 4);
                 std::memcpy(&before, img.code + r.at - 4, 4);
@@ -534,13 +589,19 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     std::memcpy(out.data(), ident, 16);
     put(16, u16(img.pie ? 3 : 2), u16{arch_info.elf_machine}, u32{1}, u64{image_base + text_off + img.entry}, u64{64});
     put(52, u16{64}, u16{56}, headers);
-    constexpr u32 pt_load = 1, pt_dynamic = 2, pt_phdr = 6, pt_gnu_stack = 0x6474e551, pt_gnu_relro = 0x6474e552,
-                  pf_x = 1, pf_w = 2, pf_r = 4;
+    constexpr u32 pt_load = 1, pt_dynamic = 2, pt_interp = 3, pt_phdr = 6, pt_tls = 7, pt_gnu_stack = 0x6474e551,
+                  pt_gnu_relro = 0x6474e552, pf_x = 1, pf_w = 2, pf_r = 4;
     usize ph = 64;
     auto segment = [&](u32 type, u32 flags, u64 off, u64 addr, u64 file_size, u64 mem_size, u64 align) {
         put(ph, type, flags, off, addr, addr, file_size, mem_size, align);
         ph += 56;
     };
+    if (dynamic_loading) {
+        u64 at = dyn.addr - data_addr + data_off;
+        segment(pt_interp, pf_r, at, dyn.addr, sizeof elf_loader, sizeof elf_loader, 1);
+        segment(pt_dynamic, pf_r | pf_w, at + dyn.table, dyn.addr + dyn.table, dynamic_entries * 16, dynamic_entries * 16, 8);
+        segment(pt_tls, pf_r, tls_start - data_addr + data_off, tls_start, tls_size, tls_size, tls_align);
+    }
     if (img.pie) segment(pt_phdr, pf_r, 64, 64, headers * 56, headers * 56, 8);
     segment(pt_load, pf_r | pf_x, 0, image_base, text_end, text_end, segment_align);
     segment(pt_load, pf_r, ro_off, ro_addr, ro.size(), ro.size(), segment_align);

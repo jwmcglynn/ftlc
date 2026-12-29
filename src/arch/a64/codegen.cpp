@@ -373,6 +373,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
     const Inst* saved_val(const CallSave& cs) const { return save_vals_[cs.slot - first_save_slot_]; }
     Vec<const Inst*> save_vals_;
 
+    // A function of another compiler may leave anything in the upper half of a 32-bit result.
+    static bool foreign_int(const Inst* c) {
+        if (c->ty != Ty::I32 || !c->callee) return false;
+        return (target_os_macos && c->callee->undefined)
+            || (c->callee->is_runtime && (c->callee->name == "__ftl_fnptr_raw" || c->callee->name == "__ftl_fnptr_raw_wide"));
+    }
     bool tail_call(const Inst* c) const {
         if (c->op != Op::Call || !may_tail_ || !c->block) return false;
         const Vec<Inst*>& v = c->block->insts;
@@ -382,7 +388,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         const Inst* r = v[--k];
         while (k > 0 && v[k - 1]->dead) --k;
         if (!k || v[k - 1] != c || !(r->ops.empty() || (r->ops.size() == 1 && r->ops[0] == c))) return false;
-        if (target_os_macos && c->callee && c->callee->undefined && c->ty == Ty::I32) return false;
+        if (foreign_int(c)) return false;
         u32 n[3] = {};
         for (const Inst* o : c->ops) next_arg(in_v(o->ty), n);
         return n[2] == 0;
@@ -2983,7 +2989,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         }
         parallel(moves);
         Inst* r = next_inst(i);
-        bool host_int = target_os_macos && i->callee->undefined && i->ty == Ty::I32;
+        bool host_int = foreign_int(i);
         if (tail_call(i)) {
             epilogue(false);
             out_.calls.push_back({u32(a_.pos()), i->callee});
@@ -4469,6 +4475,29 @@ bool emit_handwritten(Function* f, const Module& m, FuncCode& out) {
             a.ins(w);
         return true;
     }
+    if (n == "__ftl_fnptr_raw_wide") {
+        for (u32 w : {0xf140401fu, 0x54000323u, 0xa9bf7bfdu, 0x910003fdu, 0xd10103ffu, 0xaa0003f0u,
+                      0xa941aba9u, 0xa9002be9u, 0xa942aba9u, 0xa9012be9u, 0xa943aba9u, 0xa9022be9u,
+                      0xf94027a9u, 0xf9001be9u, 0xaa0103e0u, 0xaa0203e1u, 0xaa0303e2u, 0xaa0403e3u,
+                      0xaa0503e4u, 0xaa0603e5u, 0xaa0703e6u, 0xf9400ba7u, 0xd63f0200u, 0x910003bfu,
+                      0xa8c17bfdu, 0xd65f03c0u, 0xd2800000u, 0x2f00e400u, 0xd65f03c0u})
+            a.ins(w);
+        return true;
+    }
+    if (n == "__ftl_dl_call" && target_has_dlopen) {
+        a.ins(br(4));
+        return true;
+    }
+    if (n == "__ftl_dl_entry" && target_has_dlopen) {
+        a.ins(0x10000040u);
+        a.ins(ret());
+        a.ins(ldstp(false, false, 3, FP, LR, SP, -16));
+        a.ins(mov_sp(FP, SP));
+        if (Function* g = find_function(m, "__ftl_dl_thread_main")) emit_call(out, g);
+        a.ins(ldstp(true, false, 1, FP, LR, SP, 16));
+        a.ins(ret());
+        return true;
+    }
     if (!target_os_macos && (n == "__ftl_clone" || n == "__ftl_spawn_clone")) {
         a.ins(mov_reg(1, T0, 5));
         a.ins(mov_reg(1, T1, 3));
@@ -4586,6 +4615,7 @@ void Executable::begin(IR::Module& m) {
     tls_bound = 64;
     for (const IR::Global& g : m.globals)
         if (g.tls) tls_bound += u64{g.size} + g.align;
+    if (dynamic_loading) tls_bound = ~u64{0};  // not below the thread pointer
     if (!a64_lse) {
         IR::Global lse;
         lse.name = "__ftl_lse", lse.size = 4, lse.align = 4;
@@ -4594,7 +4624,7 @@ void Executable::begin(IR::Module& m) {
     }
     if constexpr (target_os_macos) {
         for (u32 k = 0; k < 3; ++k) a.ins(mov_reg(1, 19 + k, k));
-    } else {
+    } else if (!dynamic_loading) {
         mov_addr(a, s_->entry.data, T0, s_->tcb, false, false);
         if (opts_.pie) a.ins(ldst_uimm(3, 0, false, T0, T0, 0));
         a.ins(msr_tpidr(T0));

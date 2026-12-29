@@ -20,7 +20,11 @@ long __ftl_now_ns(void) {
 #endif
   return ts[0] * 1000000000 + ts[1];
 }
-void* __ftl_self_tp(void) { return (void*)__builtin_ftl_asm(19); }
+extern __thread struct __ftl_thread* __ftl_self_thread;
+void* __ftl_self_tp(void) {
+  if (__builtin_ftl_dlopen() && __ftl_self_thread) return (char*)__ftl_self_thread - 64;
+  return (void*)__builtin_ftl_asm(19);
+}
 int sched_yield(void);
 void __ftl_mutex_lock_slow(int* m) {
   for (int spin = 0; spin < 100; spin++) {
@@ -594,6 +598,11 @@ static void __ftl_main_stack(long* lo, long* hi) {
   }
   close(fd);
 }
+#if (defined(__x86_64__) || defined(__aarch64__)) && !defined(__ftl_host_os__)
+void __ftl_dl_stack(struct __ftl_thread* t, long* lo, long* hi);
+#else
+void __ftl_dl_stack(struct __ftl_thread* t, long* lo, long* hi) {}
+#endif
 int pthread_getattr_np(pthread_t t, pthread_attr_t* a) {
   struct __ftl_thread* h = __FTL_HANDLE((struct __ftl_thread*)t);
   pthread_attr_init(a);
@@ -603,13 +612,14 @@ int pthread_getattr_np(pthread_t t, pthread_attr_t* a) {
     __ftl_main_stack(&lo, &hi);
   }
 #if defined(__linux__) || defined(__APPLE__)
-  else if (h->stack_top) {
+  else if (h->stack_top && !__builtin_ftl_dlopen()) {
     a->__r[0] = 0;
     a->__r[1] = h->stack_top;
     a->__stack = h->stack_size;
     return 0;
   }
 #endif
+  else if (__builtin_ftl_dlopen()) __ftl_dl_stack(h, &lo, &hi), hi = (hi - __ftl_tls_info[1]) & ~15L;
   // The thread's variables are above its stack.
   else lo = (long)h->map + 4096, hi = ((((long)h - 64) & -__ftl_tls_info[3]) - __ftl_tls_info[1]) & ~15L;
   a->__stack = hi > lo ? hi - lo : __ftl_thread_stack;
@@ -690,7 +700,11 @@ void __ftl_cleanup_unwind(void) {
 }
 int pthread_yield(void) { return sched_yield(); }
 int __ftl_thread_tid(pthread_t t) {
-  if (t != (pthread_t)&__ftl_main_thread) return ((struct __ftl_thread*)t)->tid;
+  if (t != (pthread_t)&__ftl_main_thread) {
+    if (__builtin_ftl_dlopen())
+      while (__FTL_LOAD4(&((struct __ftl_thread*)t)->tid) == -1) sched_yield();
+    return ((struct __ftl_thread*)t)->tid;
+  }
   return __FTL_LOAD4(&__ftl_main_thread.tid) ? (int)__builtin_syscall(__FTL_NR_getpid) : 0;
 }
 int pthread_tryjoin_np(pthread_t t, void** res) {

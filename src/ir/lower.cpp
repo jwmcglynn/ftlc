@@ -3224,7 +3224,8 @@ class Lowerer {
                 f_->calls_vec_alloc |= callee->vec_alloc;
                 Inst* c = mark_narrow(f_->new_inst(Op::Call, callee->ret_ty), e->fn->ty->base);
                 if (e->bit_offset == Expr::musttail_call) [[unlikely]] mark_musttail(*f_, c, e->loc);
-                if (callee->is_runtime && callee->name == "__ftl_fnptr_raw")
+                bool raw_call = callee->is_runtime && (callee->name == "__ftl_fnptr_raw" || callee->name == "__ftl_fnptr_raw_wide");
+                if (raw_call)
                     c->ty = e->ty->kind == TypeKind::Void ? Ty::None : abi_ty(e->ty);
                 bool checked = e->b && prog_.exc_active && e->fn->may_throw && handlers();
                 Inst *ret_dst = nullptr, *ret_tmp = nullptr;
@@ -3275,7 +3276,8 @@ class Lowerer {
                         ret_dst = v;
                         v = ret_tmp = new_alloca(e->fn->ty->base->size, e->fn->ty->base->align);
                     }
-                    if (k < callee->params.size() && callee->params[k] == Ty::F32 && v->ty == Ty::F64)
+                    if (k < callee->params.size() ? callee->params[k] == Ty::F32 && v->ty == Ty::F64
+                                                  : raw_call && v->ty == Ty::F64 && a->ty->is_float() && a->ty->size == 4)
                         v = to_f32(v);
                     c->ops.push_back(v);
                 }
