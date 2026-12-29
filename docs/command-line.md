@@ -30,6 +30,7 @@ make `dlopen` work on Linux: that takes `-fdlopen` ([shared-libraries.md](shared
 An object file (`-c`) and an archive of them hold the source text, absolute paths and the `-D` definitions:
 treat them as source; only `ftlc` can link them. To share a program without its source, ship the linked executable.
 
+`-Wl,--start-lib` and `-Wl,--end-lib` are linked as if they were in an archive: only when something needs them.
 ## Speed
 
 ```sh

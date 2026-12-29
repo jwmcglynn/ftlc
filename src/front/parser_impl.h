@@ -685,6 +685,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     }
 
     Program run();
+    String link_key(const Func* f);
 
    private:
     LexResult& lx_;
@@ -1290,6 +1291,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     String type_key(Type* t);
     void type_key_to(Type* t, String& k);
     bool c_enum_keys_ = false;
+    bool link_keys_ = false;
     static bool is_dependent(Type* t);
     static bool any_dependent(const Vec<TArg>& args) {
         return any_of(args, [](const TArg& a) { return is_dependent(a.ty); });

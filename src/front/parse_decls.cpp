@@ -5971,6 +5971,7 @@ void Parser::top_level() {
         return;
     }
     if (cxx() && ((is(Tok::KwTemplate) && peek(1).kind != Tok::Lt) || (is(Tok::KwExtern) && peek(1).kind == Tok::KwTemplate))) {
+        // Other files may use what this one instantiates.
         usize k = is(Tok::KwExtern) ? 2 : 1, n = k + 1;
         if (peek(n).kind == Tok::ColonColon) ++n;
         while (peek(n).kind == Tok::Ident && peek(n + 1).kind == Tok::ColonColon && peek(n + 2).kind == Tok::Ident) n += 2;
