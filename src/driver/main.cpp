@@ -2955,6 +2955,7 @@ void link_again(const Ftl::Program& prog, const Vec<Ftl::IR::UndefinedUse>& unde
     errno = ENOSYS;
 #else
     setenv("FTLC_LINK_AGAIN", "1", 1);
+    Ftl::Run::restore_huge_pages();
     execv("/proc/self/exe", argv.data());
     execvp(main_argv[0], argv.data());
 #endif
@@ -4329,6 +4330,40 @@ extern "C" __attribute__((target("arch=x86-64"), noinline)) void __ftl_cpu_gate(
 #if defined(__FTLC__)
 extern "C" long __ftl_chunks_all;
 extern "C" __attribute__((weak)) long __ftl_vec_floor;
+extern "C" __attribute__((weak)) long __ftl_huge_pages;
+#endif
+#if defined(__FTLC__) && defined(__linux__)
+// Without huge pages if Linux has few of them free: it would try to join smaller ones each time that more memory is
+// needed, which mostly fails and can double the time of a build. /proc/buddyinfo has a line for each memory zone, with
+// the count of free blocks of 1, 2, 4... pages after its name.
+static void avoid_scarce_huge_pages() {
+    std::FILE* f = std::fopen("/proc/buddyinfo", "r");
+    if (!f) return;
+    const long page = sysconf(_SC_PAGESIZE), huge = 2l << 20;
+    long free_bytes = 0;
+    char line[1024];
+    while (std::fgets(line, sizeof line, f)) {
+        const char* p = std::strstr(line, "zone");
+        if (!p) continue;
+        p += 4 + std::strspn(p + 4, " ");
+        p += std::strcspn(p, " ");
+        long block = page;
+        for (char* end; *p; p = end, block *= 2) {
+            long count = std::strtol(p, &end, 10);
+            if (end == p) break;
+            if (block >= huge) free_bytes += count * block;
+        }
+    }
+    std::fclose(f);
+#if defined(__x86_64__)
+    const long prctl = 157;
+#else
+    const long prctl = 167;
+#endif
+    const long set_thp_disable = 41, get_thp_disable = 42;
+    if (free_bytes < 1l << 30 && __builtin_syscall(prctl, get_thp_disable, 0L, 0L, 0L, 0L) == 0)
+        Ftl::Run::huge_pages_off = __builtin_syscall(prctl, set_thp_disable, 1L, 0L, 0L, 0L) == 0;
+}
 #endif
 int main(int argc, char** argv) {
 #if defined(__ftl_windows__)
@@ -4357,6 +4392,10 @@ int main(int argc, char** argv) {
 #endif
     __ftl_chunks_all = 16;
     if (&__ftl_vec_floor) __ftl_vec_floor = 128;
+    if (&__ftl_huge_pages) __ftl_huge_pages = 1;
+#if defined(__linux__)
+    avoid_scarce_huge_pages();
+#endif
 #endif
     struct Args {
         int argc;
