@@ -197,6 +197,10 @@ bool file_exists(const String& path) { return !file_id(path).empty(); }
 
 #if FTLC_CUDA
 #include "cuda/front/headers_at_first.h"
+#else
+// Starts the name of a file that -include found by a relative path: it is not looked up next to the source file.
+constexpr char from_current_dir = '\1';
+
 #endif
 struct IncludeFiles {
     Vec<String> dirs;
@@ -260,6 +264,7 @@ struct IncludeFiles {
         if (at) *at = -1;
         if (n.empty()) return "";
         if (n[0] == '/') return exists(n) ? n : "";
+        if (n[0] == from_current_dir) return exists(n.substr(1)) ? n.substr(1) : "";
         if (!angle && from < 0)
 #if FTLC_CUDA
             if (String path = dir + n; !beside_own(dir, n) && exists(path)) return path;

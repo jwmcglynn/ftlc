@@ -200,6 +200,7 @@ String current_dir();
 void write_output_file(const char* path, Span<const StringView> parts, bool executable);
 String current_dir();
 #endif
+extern String debug_dir;  // the directory that debug information names; empty: the current directory
 extern String* output_copy;
 bool read_regular_file(const String& path, String& out, int open_flags = 0, bool any_kind = false);
 bool read_fd(int fd, String& out, bool any_kind = false);

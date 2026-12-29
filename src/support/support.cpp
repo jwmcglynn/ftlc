@@ -793,6 +793,8 @@ void write_output_file(const char* path, Span<const StringView> parts, bool exec
     }
 }
 
+String debug_dir;
+
 String current_dir() {
     char b[4096];
     return getcwd(b, sizeof b) ? String(b) : String();
