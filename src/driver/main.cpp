@@ -248,6 +248,7 @@ struct Options {
     String profile, pgo_train;
     int opt_level = 0;
     u32 quote_count = 0;
+    u32 after_count = 0;
     u32 system_from = 0;
     bool level_default = false;
     bool level_given = false;
@@ -1309,7 +1310,7 @@ Options parse_args(int argc, char** argv) {
             struct stat s{};
             return stat(d.c_str(), &s) == 0 ? Pair<u64, u64>{s.st_dev, s.st_ino} : Pair<u64, u64>{~0ull, 0};
         };
-        usize sys_at = o.include_dirs.size() - o.system_dirs.size() - o.after_dirs.size();
+        usize after_at = o.include_dirs.size() - o.after_dirs.size(), sys_at = after_at - o.system_dirs.size();
         Vec<Pair<u64, u64>> ids, seen;
         for (const String& d : o.include_dirs) ids.push_back(id(d));
         usize nq = o.quote_count;
@@ -1325,6 +1326,7 @@ Options parse_args(int argc, char** argv) {
                           || (k < sys_at && std::find(ids.begin() + sys_at, ids.end(), ids[k]) != ids.end())))
                 continue;
             seen.push_back(ids[k]), kept.push_back(std::move(o.include_dirs[k]));
+            if (k >= after_at) ++o.after_count;
             if (k < sys_at) o.system_from = u32(kept.size());
         }
         o.include_dirs = std::move(kept);
@@ -1879,19 +1881,20 @@ struct Unit {
     Vec<Pair<String, String>> macro_prefix_map;
     Vec<String> headers;
     String defs, undefs;
+    u32 quote_count = 0;
+    u32 after_count = 0;
+    int opt_level = 0;
     bool c_before_c23 = false, gnu89_inline = false, zmm = false;
     u8 contracts = 0;
-    u32 quote_count = 0;
-    int opt_level = 0;
     bool fresh = false;
     i8 x87_long_double = 0;
     bool cxx = true;
     bool strict_std = false;
     bool cxx26 = false;
     bool no_warnings = false;
-    LinkFlags link;
     bool summarized = false;
     bool member = false;
+    LinkFlags link;
 };
 
 struct LinkFlagField {
@@ -2092,7 +2095,7 @@ Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* d
     if (dirs) u.include_dirs = *dirs;
     else
         for (const String& d : opt.include_dirs) u.include_dirs.push_back(absolute_spelling(d));
-    u.quote_count = opt.quote_count;
+    u.quote_count = opt.quote_count, u.after_count = opt.after_count;
     Options::Lang lang = input_lang(opt, in, k);
     u.cxx = lang == Options::Lang::Cxx;
     if (lang >= Options::Lang::Asm)
@@ -2138,6 +2141,7 @@ String serialize_unit(const Unit& u) {
                                + std::to_string(u.x87_long_double) + (u.zmm ? "1" : "0"));
     for (const auto& [from, to] : u.macro_prefix_map) put_field(out, "pmfrom", from), put_field(out, "pmto", to);
     if (u.quote_count) put_field(out, "quotedirs", std::to_string(u.quote_count));
+    if (u.after_count) put_field(out, "afterdirs", std::to_string(u.after_count));
     put_field(out, "predefs", u.predefs);
     for (const String& h : u.headers) put_field(out, "header", h);
     put_field(out, "defs", u.defs), put_field(out, "undefs", u.undefs);
@@ -2188,6 +2192,7 @@ bool deserialize_unit(StringView in, Unit& u) {
         } else if (key == "pmfrom") u.macro_prefix_map.push_back({std::move(v), ""});
         else if (key == "pmto" && !u.macro_prefix_map.empty()) u.macro_prefix_map.back().second = std::move(v);
         else if (key == "quotedirs") u.quote_count = u32(std::atoi(v.c_str()));
+        else if (key == "afterdirs") u.after_count = u32(std::atoi(v.c_str()));
         else if (key == "predefs") u.predefs = std::move(v);
         else if (key == "source") u.src = std::move(v);
         else if (key == "header") u.headers.push_back(std::move(v));
@@ -2454,13 +2459,13 @@ bool pull_units(const Vec<Unit>& units, IncludePlan& plan, Vec<u8>& main_lines) 
     for (usize k = 0; k < units.size(); ++k) {
         const Unit& u = units[k];
         own[k] = u.predefs;
-        Pair<Vec<String>, usize> search{u.include_dirs, u.quote_count};
+        std::tuple<Vec<String>, usize, usize> search{u.include_dirs, u.quote_count, u.after_count};
         usize s = 0;
         while (s < plan.searches.size() && (plan.searches[s] != search || plan.search_cxx[s] != u.cxx)) ++s;
         unit_search.push_back(u32(s));
         if (s == plan.searches.size()) plan.searches.push_back(std::move(search)), plan.search_cxx.push_back(u.cxx);
         String forced = take_forced_includes(own[k]);
-        IncludeFiles inc{u.include_dirs, u.quote_count};
+        IncludeFiles inc{u.include_dirs, u.quote_count, u.after_count};
         resolve_forced(forced, inc, u.cxx);
         own[k] += forced;
         String target = isa_predefs(pragma_target_isa(u.src, u.isa, u.scan.pragmas));
@@ -3004,7 +3009,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     enable_arena_chunk_prefault();
     front_end_cache_group(true);
     Vec<u8> main_lines, foreign_main_lines;
-    IncludeFiles inc{opt.include_dirs, opt.quote_count};
+    IncludeFiles inc{opt.include_dirs, opt.quote_count, opt.after_count};
     diag_set_system_dirs(Vec<String>(opt.include_dirs.begin() + opt.system_from, opt.include_dirs.end()));
     Vec<String> deps;
     StringSet system_deps;
@@ -3742,6 +3747,7 @@ bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache:
         else if (!a.starts_with("-o") && !a.starts_with(link_want_flag)) p.field(a);
         if (a.starts_with("-m") && a.ends_with("=native")) h.add_u64(isa_native()), p.add_u64(isa_native());
     }
+        h.field(std::to_string(opt.after_count));
     if (const char* sde = std::getenv("SOURCE_DATE_EPOCH")) h.field("SOURCE_DATE_EPOCH"), h.field(sde);
     key = h.finish();
     pack = p.finish();

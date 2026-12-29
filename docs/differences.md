@@ -14,6 +14,8 @@ does not support gives one error (the few noted below throw at run time instead)
 - A system header FTLC does not provide (`<sys/...>`, `<linux/...>` ...) is read as empty when included, and
   `__has_include` gives 0 for it; on Linux, `__has_include` gives 1 for the kernel and glibc headers the library
   provides (such as `<linux/input.h>`, `<linux/netlink.h>`, `<sys/xattr.h>`).
+- Folders of `-idirafter` come after FTLC's own headers, also after those that the system's folder has too:
+  `-idirafter /usr/include` adds the headers of the system's other libraries, such as `linux/perf_event.h`.
 - `-f` options are a fixed list: an unknown one is an error. `-ffast-math` has no effect.
 - `-fno-exceptions` and `-fno-rtti` have no effect.
 - Any `-mavx512*` flag enables AVX-512 F, BW, DQ and VL together.
