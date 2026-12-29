@@ -1553,6 +1553,7 @@ u8 scan_calls(const Function& f, Vec<Function*>& callees, u8& vector_insts) {
 }
 
 static bool zmm_inst(const Inst* i) {
+    if constexpr (!target_has_x86_vector_ops) return false;
     return i->ty == Ty::V512 || i->mem == Ty::V512
         || (i->op == Op::VMem && i->ops.size() > 1 && !is_vec_ty(i->ops[1]->ty))
         || (i->op == Op::VOp && x86_vop_is_evex(i->imm));

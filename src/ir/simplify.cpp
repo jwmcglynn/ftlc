@@ -503,7 +503,7 @@ static Inst* match_bswap(Inst* root) {
     (b(Op::Const) | b(Op::FConst) | b(Op::Arg) | b(Op::Alloca) | b(Op::GlobalAddr) | b(Op::StrAddr) | \
     b(Op::Load) | b(Op::Store) | b(Op::Copy) | b(Op::FFma) | \
     b(Op::Call) | b(Op::Syscall) | b(Op::MemCopy) | b(Op::Splat) | b(Op::VSad) | b(Op::VPack) | b(Op::VLane) | \
-    b(Op::VOp) | b(Op::VToInt) | b(Op::VMem) | b(Op::VConst) | b(Op::GOp) | b(Op::Br) | b(Op::CondBr) | b(Op::Ret) | \
+    b(Op::VOp) | b(Op::Neon) | b(Op::VToInt) | b(Op::VMem) | b(Op::VConst) | b(Op::GOp) | b(Op::Br) | b(Op::CondBr) | b(Op::Ret) | \
     b(Op::Unreachable))
     return op_in(op, FTL_NO_RULE(op_bit_lo), FTL_NO_RULE(op_bit_hi));
 #undef FTL_NO_RULE

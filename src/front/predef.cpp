@@ -380,7 +380,7 @@ static const char arch_int_macro[] = "__x86_64__";
 #elif defined(FTL_ARCH_A64)
 static const char arch_macros[] =
 #if defined(FTL_OS_MACOS)
-    "__WCHAR_MAX__ 0x7fffffff\n__WCHAR_MIN__ (-__WCHAR_MAX__ - 1)\n__WCHAR_TYPE__ int\n__arm64__ 1\n__arm64 1\n"
+    "__WCHAR_MAX__ 0x7fffffff\n__WCHAR_MIN__ (-__WCHAR_MAX__ - 1)\n__WCHAR_TYPE__ int\n__ARM_NEON__ 1\n__arm64__ 1\n__arm64 1\n"
 #else
     "__WCHAR_MAX__ 0xffffffffU\n__WCHAR_MIN__ 0U\n__WCHAR_TYPE__ unsigned int\n__CHAR_UNSIGNED__ 1\n"
 #endif
@@ -398,6 +398,8 @@ __ARM_FEATURE_IDIV 1
 __ARM_FEATURE_NUMERIC_MAXMIN 1
 __ARM_FEATURE_UNALIGNED 1
 __ARM_FP 14
+__ARM_NEON 1
+__ARM_NEON_FP 14
 __ARM_PCS_AAPCS64 1
 __ARM_SIZEOF_MINIMAL_ENUM 4
 __ARM_SIZEOF_WCHAR_T 4

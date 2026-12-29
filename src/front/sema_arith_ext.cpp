@@ -1408,11 +1408,13 @@ Expr* Parser::convert_arg(Expr* e, Type* to) {
             if (!same && is_i128(base) && e->kind != ExprKind::InitList && (e->ty->is_arith() || e->ty->is_enum || is_i128(e->ty)))
                 return addr_of(materialize(cast(e, base)));
             if (!same && e->kind != ExprKind::InitList
-                && (vec_differs_in_sign(base, e->ty) || vec_mask_to(Types::unqual(base), e)))
+                && ((vec_converts(base, e->ty)
+                     && (to->copy_in || !cxx() || !target_is_a64 || ((to->pcv | base->cv) & Type::cv_const)))
+                    || vec_mask_to(Types::unqual(base), e)))
                 e = reinterpret128(e, Types::unqual(base)), same = true;
             if (!same && !to->copy_in && !to->rref && cxx() && !in_runtime()
                 && ((to->pcv | base->cv) & (Type::cv_const | Type::cv_volatile)) != Type::cv_const
-                && (e->kind == ExprKind::InitList ? !list_ref_elem(to, e) : !e->ty->is_class())) {
+                && (e->kind == ExprKind::InitList ? !list_ref_elem(to, e) : !e->ty->is_class() || vec_converts(base, e->ty))) {
                 if (sfinae_fails()) return e;
                 fatal(e->loc, "cannot bind non-const lvalue reference of type '{}' to {}", Types::display(to),
                       e->kind == ExprKind::InitList ? "the temporary of a braced list"

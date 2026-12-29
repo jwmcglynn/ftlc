@@ -327,6 +327,7 @@ static bool known_system_header(StringView name) {
         "avx512vlintrin.h", "avx512vlbwintrin.h", "avx512vldqintrin.h", "avx512vbmiintrin.h", "avx512vbmivlintrin.h",
         "avx512vbmi2intrin.h", "avx512vbmi2vlintrin.h", "avx512vpopcntdqintrin.h", "avx512vpopcntdqvlintrin.h",
         "avx512bitalgintrin.h", "avx512ifmaintrin.h", "avx512ifmavlintrin.h"};
+    if (target_is_a64 && name == "arm_neon.h") return true;
     return any_of(hdrs, [&](StringView h) { return name == h; });
 }
 #if defined(FTL_OS_MACOS)

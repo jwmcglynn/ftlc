@@ -6,6 +6,7 @@
 #include "front/unsupported.h"
 #include "ir/alias.h"
 #include "ir/passes.h"
+#include "ir/a64_vops.h"
 #include "ir/x86_vops.h"
 
 #include <atomic>
@@ -2292,6 +2293,38 @@ class Lowerer {
         return m;
     }
 
+    // __builtin_ftl_va<n>(enc, result, operands...), __builtin_ftl_vald<n>(enc, result, from, operands...) and
+    // __builtin_ftl_vast<n>(enc, to, operands...): results and operands are given by their addresses.
+    Inst* neon_builtin(Expr* e, StringView n) {
+        bool load = n.starts_with("__builtin_ftl_vald"), store = n.starts_with("__builtin_ftl_vast");
+        const auto& a = e->cargs();
+        Inst* c = value(a[0]);
+        if (!c->is_const()) fatal(e->loc, "the intrinsic's lane or shift argument must be an integer constant");
+        i64 enc = c->imm;
+        if (enc < 0) fatal(e->loc, "the intrinsic's lane or shift argument is out of range");
+        Inst* d = store ? nullptr : value(a[1]);
+        Vec<Inst*> ops;
+        if (load || store) ops.push_back(value(a[load ? 2 : 1]));
+        for (usize k = load ? 3 : 2, j = 0; k < a.size(); ++k, ++j) {
+            Inst* p = value(a[k]);
+            Ty t = neon_ty(neon_arg(enc, enc & neon_list ? 0 : j));
+            Inst* l = emit(Op::Load, t, {p});
+            l->mem = t;
+            ops.push_back(l);
+        }
+        Ty rt = store ? Ty::None : neon_ty(neon_result(enc));
+        Inst* r = ops[0];
+        if (load || store || u32(enc) || (enc & neon_low)) {  // otherwise a copy
+            r = emit(load || store ? Op::VMem : Op::Neon, rt, {});
+            r->ops.assign(ops.begin(), ops.end());
+            r->imm = enc;
+        }
+        if (store) return ops[0];
+        Inst* st = emit(Op::Store, Ty::None, {d, r});
+        st->mem = rt;
+        return d;
+    }
+
     Inst* vector_builtin(Expr* e) {
         if (!e->fn->runtime) return nullptr;
         StringView n = interner().name(e->fn->name);
@@ -2326,6 +2359,8 @@ class Lowerer {
             Inst* st = emit(Op::Store, Ty::None, {p, v});
             st->mem = v->ty;
         };
+        if constexpr (target_is_a64)
+            if (n[15] == 'a') return neon_builtin(e, n);
         if ((n == "__builtin_ftl_vop" && e->cargs().size() == 4)
             || (n == "__builtin_ftl_vop3" && e->cargs().size() == 5)) {
             i64 enc = constant(e->cargs()[0]);
