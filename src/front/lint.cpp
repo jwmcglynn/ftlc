@@ -504,6 +504,8 @@ Type* Parser::declarator(DeclSpec& ds, u32* name, Vec<Var*>* params, bool direct
     last_contracts_ = 0;
 #if FTLC_CUDA
     const usize from = pos_;
+#else
+    typedef_declarator_ = ds.is_typedef;
 #endif
     Type* t = declarator(ds.ty, name, params, direct_init);
 #if FTLC_CUDA

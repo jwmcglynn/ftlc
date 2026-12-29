@@ -3367,6 +3367,7 @@ Type* Parser::class_body(Type* st, u32 name) {
             enum_owner_ = nullptr;
             for (;;) {
                 u32 n;
+                typedef_declarator_ = true;
                 Type* t = declarator(base, &n, nullptr);
                 if (cxx() && tds.align && tds.align != t->align && t->kind != TypeKind::Void && t->kind != TypeKind::Func)
                     t = aligned_type(t, tds.align);
