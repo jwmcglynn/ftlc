@@ -21,7 +21,8 @@ __FTL_DEF(sched_get_priority_min) __FTL_DEF(sched_getaffinity) __FTL_DEF(sendmsg
 __FTL_DEF(set_tid_address) __FTL_DEF(setitimer) __FTL_DEF(setpriority) __FTL_DEF(setresgid) __FTL_DEF(setresuid)
 __FTL_DEF(setrlimit) __FTL_DEF(setsockopt) __FTL_DEF(sigaltstack) __FTL_DEF(socket) __FTL_DEF(socketpair)
 __FTL_DEF(statfs) __FTL_DEF(symlinkat) __FTL_DEF(sync) __FTL_DEF(tgkill) __FTL_DEF(times) __FTL_DEF(umask)
-__FTL_DEF(uname) __FTL_DEF(unlinkat) __FTL_DEF(utimensat) __FTL_DEF(wait4) __FTL_DEF(write)
+__FTL_DEF(uname) __FTL_DEF(unlinkat) __FTL_DEF(utimensat) __FTL_DEF(wait4) __FTL_DEF(waitid)
+__FTL_DEF(write)
 #define __FTL_STAT_MODE_WORD 4
 #define __FTL_HOST_AUXV {{6, 16384}, {16, 0x3993f7fb}, {17, 100}}
 #define __FTL_O_DIRECTORY 040000
@@ -118,6 +119,7 @@ int __darwin_tcgetsid(int); int __darwin_tcsendbreak(int, int); int __darwin_tcs
 unsigned long __darwin_times(void*); int __darwin_ttyname_r(int, char*, unsigned long);
 unsigned short __darwin_umask(unsigned short); int __darwin_uname(void*); int __darwin_unlinkat(int, const char*, int);
 int __darwin_utimensat(int, const char*, const void*, int); int __darwin_wait4(int, int*, int, void*);
+int __darwin_waitid(int, unsigned, void*, int);
 long __darwin_write(int, const void*, unsigned long);
 struct __ftl_mac_stat {
   int dev; unsigned short mode, nlink; unsigned long ino; unsigned uid, gid; int rdev, pad;
@@ -130,7 +132,7 @@ struct __ftl_mac_statfs { unsigned bsize; int iosize; unsigned long blocks, bfre
 struct __ftl_mac_addrinfo { int flags, family, socktype, protocol; unsigned addrlen; char* canonname; unsigned char* addr; struct __ftl_mac_addrinfo* next; };
 struct __ftl_mac_flock { long start, len; int pid; short type, whence; };
 struct __ftl_mac_sigaction { unsigned long h; unsigned mask; int flags; };
-struct __ftl_mac_siginfo { int signo, err, code, pid; unsigned uid; int status; void* addr; void* value; long band; };
+struct __ftl_mac_siginfo { int signo, err, code, pid; unsigned uid; int status; void* addr; void* value; long band, reserved[7]; };
 struct __ftl_mac_stack { void* sp; unsigned long size; int flags; };
 struct __ftl_mac_passwd { const char *name, *passwd; unsigned uid, gid; long change; const char *class_, *gecos, *dir, *shell; };
 struct __ftl_mac_group { const char *name, *passwd; unsigned gid; const char** mem; };

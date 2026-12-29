@@ -711,6 +711,7 @@ int tcgetsid(int fd) {
   int sid;
   return ioctl(fd, 0x5429, (long)&sid) < 0 ? -1 : sid;
 }
+//@section-cr termios.h stdlib.h cstdlib
 int posix_openpt(int flags) { return open("/dev/ptmx", flags); }
 int grantpt(int fd) {
   int n;
