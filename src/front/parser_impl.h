@@ -1956,6 +1956,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     };
     Vec<FpCastSite> fp_cast_sites_;
     bool fp_served(Type* from, Type* to);
+    static bool same_result_kind(const Type* from, const Type* to);
     void warn_fp_casts();
     UnorderedMap<String, Func*> thunks_;
     UnorderedMap<u32, ConceptDef*> concept_defs_;
