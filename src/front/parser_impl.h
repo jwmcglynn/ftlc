@@ -6062,6 +6062,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     }
     void leave_bodies(usize n);
     Func* global_init_func();
+    void split_global_init();
     void static_member_definition(Var* g, SrcLoc dloc, bool lazy = false);
     void global_temps(usize mark, SrcLoc loc);
     void static_dtor_only(Var* g, usize n_objs, SrcLoc loc, bool lazy = false, bool was_ref = false);
