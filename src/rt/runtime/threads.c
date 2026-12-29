@@ -919,7 +919,13 @@ static int __ftl_cond_clockwait(pthread_cond_t* c, pthread_mutex_t* m, int clk, 
   const long* t = (const long*)abstime;
   long ns = __ftl_clock_rel_ns(clk, t[0], t[1]);
   if (ns < 0) return 22;
+#if defined(__APPLE__)
+  // The wait is measured with another clock than the caller's, which can be behind: wake up without a timeout then.
+  if (__ftl_pthread_cond_wait_ns(c, m, ns, cancelable) != -110 || __ftl_clock_rel_ns(clk, t[0], t[1]) > 0) return 0;
+  return 110;
+#else
   return __ftl_pthread_cond_wait_ns(c, m, ns, cancelable) == -110 ? 110 : 0;
+#endif
 }
 int pthread_cond_clockwait(pthread_cond_t* c, pthread_mutex_t* m, int clk, const void* abstime) {
   return __ftl_cond_clockwait(c, m, clk, abstime, 1);
