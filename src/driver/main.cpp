@@ -880,17 +880,16 @@ constexpr AcceptedOption accepted_f_options[] = {
     {"-f[no-]omit-frame-pointer"}, {"-f[no-]optimize-sibling-calls"}, {"-fstrength-reduce"},
     {"-f[no-]tree-loop-distribute-patterns"}, {"-f[no-]schedule-insns"}, {"-f[no-]schedule-insns2"},
     {"-f[no-]prefetch-loop-arrays"}, {"-f[no-]peel-loops"}, {"-fvect-cost-model=*"}, {"-fsimd-cost-model=*"},
-#if !FTLC_CUDA
-    {"-ftemplate-depth=*"}, {"-fconstexpr-depth=*"}, {"-fconstexpr-ops-limit=*"},
-#endif
 #if FTLC_CUDA
     {"-ftemplate-depth=*"}, {"-ftemplate-backtrace-limit=*"}, {"-fconstexpr-depth=*"}, {"-fconstexpr-ops-limit=*"},
+#else
+    {"-ftemplate-depth=*"}, {"-fconstexpr-depth=*"}, {"-fconstexpr-ops-limit=*"}, {"-fconstexpr-steps=*"},
 #endif
     {"-f[no-]fast-math"}, {"-f[no-]finite-math-only"}, {"-f[no-]signed-zeros"}, {"-f[no-]associative-math"},
     {"-f[no-]reciprocal-math"}, {"-f[no-]unsafe-math-optimizations"}, {"-f[no-]math-errno"}, {"-ffp-contract=*"},
     {"-f[no-]trapping-math"}, {"-fexcess-precision=*"},
     {"-f[no-]rtti"}, {"-f[no-]asynchronous-unwind-tables"}, {"-f[no-]unwind-tables"},
-    {"-f[no-]threadsafe-statics"}, {"-fconcepts"}, {"-fcoroutines"}, {"-fno-short-enums"}, {"-fhosted"},
+    {"-f[no-]threadsafe-statics"}, {"-fconcepts"}, {"-fno-modules"}, {"-fcoroutines"}, {"-fno-short-enums"}, {"-fhosted"},
     {"-fcontracts-client-check=none"}, {"-fcontracts-definition-check=on"}, {"-f[no-]contract-checks-outlined"},
     {"-f[no-]contract-disable-optimized-checks"}, {"-f[no-]contracts-conservative-ipa"},
     {"-fstrong-eval-order"}, {"-fstrong-eval-order=all"}, {"-fsigned-bitfields"}, {"-fuse-cxa-atexit"},
@@ -1380,7 +1379,7 @@ Options parse_args(int argc, char** argv) {
         else if (Ftl::target_can_pie && (a == "-pie" || a == "-static-pie" || a == "-no-pie")) o.link.pie = a[1] != 'n', pie_flag = a;
         else if ((a == "-pie" || a == "-static-pie") && !Ftl::target_os_macos)
             note_no_effect(a + " has no effect: FTLC's executables load at a fixed address");
-        else if (a.starts_with("-g") || a == "-pipe" || a.starts_with("-pedantic") || a == "-m64" || a == "-rdynamic"
+        else if (a.starts_with("-g") || a == "-pipe" || a == "-Qunused-arguments" || a.starts_with("-pedantic") || a.starts_with("--pedantic") || a == "-m64" || a == "-rdynamic"
                  || a == "-no-pie" || a.starts_with("-static")) {
             if (a == "-static") static_flag = a;
             continue;
@@ -1632,9 +1631,6 @@ Options parse_args(int argc, char** argv) {
         usize slash = in.rfind('/');
         StringView base = slash == StringView::npos ? in : in.substr(slash + 1);
         bool by_ext = o.input_langs[k] == Options::Lang::ByExtension;
-        if (!Ftl::target_is_x64 && (o.input_langs[k] >= Options::Lang::Asm || (by_ext && asm_extension(base))))
-            Ftl::fatal("'%s': assembly source files are supported on x86-64 only (this ftlc targets %s)", o.inputs[k],
-                       Ftl::target_name().c_str());
 #if !FTLC_CUDA
         if (by_ext && (base.ends_with(".cu") || base.ends_with(".cuh")))
             Ftl::fatal("'%s': CUDA is in a separate build of FTLC: `ftlc install cuda`, then `ftlc-cuda %s`", o.inputs[k],
@@ -2469,7 +2465,14 @@ String asm_main_lines(StringView pp, StringView path) {
     return out;
 }
 
-String asm_as_c(StringView s) {
+String asm_as_c(StringView s, const char* path) {
+    if constexpr (!Ftl::target_is_x64) {
+        // A file that is empty for this target is fine: portable libraries list the assembly of all targets.
+        if (!any_of(Ftl::split(s, '\n'), [](StringView l) { return !(l = Ftl::asm_trim(l)).empty() && l[0] != '#'; }))
+            return "";
+        Ftl::fatal("'%s': assembly source files are supported on x86-64 only (this ftlc targets %s)", path,
+                   Ftl::target_name().c_str());
+    }
     String out = "__asm__(\".ftl_assembly_file;\"";
     for (StringView line : Ftl::split(s, '\n')) {
         out += '"';
@@ -2582,7 +2585,7 @@ Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* d
     u.cxx = lang == Options::Lang::Cxx;
     if (lang >= Options::Lang::Asm)
         u.src = asm_as_c(lang == Options::Lang::Asm ? u.src
-                                                    : asm_main_lines(asm_preprocess(opt, path, u.src, true), path));
+                                                    : asm_main_lines(asm_preprocess(opt, path, u.src, true), path), path);
     if (opt.strict_ansi & (u.cxx ? 2 : 1)) u.predefs.insert(0, "#define __STRICT_ANSI__ 1\n");
     u.c_stdc_version = opt.c_stdc_version, u.c_before_c23 = opt.c_before_c23, u.gnu89_inline = opt.gnu89_inline;
     u.x87_long_double = i8(opt.x87_long_double), u.zmm = opt.zmm, u.macro_prefix_map = opt.macro_prefix_map;
