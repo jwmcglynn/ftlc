@@ -2622,9 +2622,9 @@ TemplateDef* Parser::var_template_spec(TemplateDef* td) {
         if (!again) primary->partials.push_back(td);
 #else
         if (!(tu_main_lines_ && any_of(primary->partials, [&](TemplateDef* p) {
-                return p->pos < tu_start_ && p->params.size() == td->params.size() && same_args_tokens(p, td);
+                return p->pos < tu_start_ && !p->other_unit && p->params.size() == td->params.size() && same_args_tokens(p, td);
             })))
-            primary->partials.push_back(td);
+            add_partial(primary, td);
 #endif
         var_template_body(td, j);
         if (no_init) td->var_init = j;
@@ -3034,7 +3034,7 @@ void Parser::template_decl(TemplateDef* pre) {
 #if FTLC_CUDA
                 if (p->pos < tu_start_ && same_head(p, td, 0) && same_args_tokens(p, td)
 #else
-                if (p->pos < tu_start_ && p->params.size() == td->params.size() && same_args_tokens(p, td)
+                if (p->pos < tu_start_ && !p->other_unit && p->params.size() == td->params.size() && same_args_tokens(p, td)
 #endif
                     && (p->body_pos || is(Tok::Semi))) {
 #if FTLC_CUDA
@@ -3062,7 +3062,7 @@ void Parser::template_decl(TemplateDef* pre) {
 #if FTLC_CUDA
             if ((!p->body_pos || semi) && same_head(p, td, 0)
 #else
-            if (p->params.size() == td->params.size() && (!p->body_pos || semi)
+            if (!p->other_unit && p->params.size() == td->params.size() && (!p->body_pos || semi)
 #endif
                 && (same_args_tokens(p, td) || (!p->body_pos && same_args_types(primary, p, td)))) {
                 if (p->body_pos) defined = true;
@@ -3072,16 +3072,19 @@ void Parser::template_decl(TemplateDef* pre) {
         note_partial_view(td, td->pos);
 #endif
         if (accept(Tok::Semi)) {
-            if (!declared && !defined) primary->partials.push_back(td);
+            if (!declared && !defined) add_partial(primary, td);
             return;
         }
         td->body_pos = pos_;
         skip_class_def(td);
 #if FTLC_CUDA
         if (other) td->file_own = true, use_partial(primary, td);
-#endif
         if (declared) *declared = td;
         else primary->partials.push_back(td);
+#else
+        if (declared) *declared = td, note_partial(td);
+        else add_partial(primary, td);
+#endif
         if (!primary->pending.empty()) {
             ThinVec<Type*> still;
             for (Type* st : std::move(primary->pending)) {
@@ -9003,6 +9006,7 @@ Type* Parser::overload_set_arg(Deduction& d, Type* pp, Expr* e) {
         for (Func* g = e->fn; g; g = g->next_overload) set.push_back(g);
         if (any_of(set, [](Func* g) { return !g->runtime; }))
             erase_if(set, [](Func* g) { return g->runtime; });
+        if (Func* f = sole_visible(e->fn)) return visible_func_type(f);
         if (set.size() == 1) return visible_func_type(set[0]);
 #if FTLC_CUDA
     } else if (e->fn->inst_of) {
@@ -13232,6 +13236,15 @@ Type* Parser::partial_nttp_type(TemplateDef* ps, usize j) {
     return r;
 }
 
+void Parser::note_partial(TemplateDef* ps) {
+    if (SrcLoc at = toks_[ps->pos].loc(); in_tu_main(at)) (in_group_header(at) ? group_partials_ : tu_partials_).push_back(ps);
+}
+
+void Parser::add_partial(TemplateDef* primary, TemplateDef* ps) {
+    primary->partials.push_back(ps);
+    note_partial(ps);
+}
+
 u64 Parser::fixed_partial_args(const TemplateDef* td, const TemplateDef* ps, const Vec<TArg>& pat) const {
     if (ps->owner || pat.size() > td->params.size() || pat.size() > 64) return 0;
     auto names_param = [&](const TemplateDef* t, u32 sym) {
@@ -13328,6 +13341,7 @@ bool Parser::names_type_param(const TemplateDef* ps, usize pos) const {
 }
 
 bool Parser::match_partial(TemplateDef* td, TemplateDef* ps, const Vec<TArg>& args, Vec<TArg>& result) {
+    if (ps->other_unit) return false;
     auto pack_dependent = [&](Type* x) {
         if (x->kind != TypeKind::TParam || !x->pack || x->count != Type::unknown_count) return false;
         for (Type* e : x->params)

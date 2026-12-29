@@ -1739,7 +1739,8 @@ Type* Parser::struct_spec() {
                 slot = prev->t;
 #else
             } else if (!slot && (def ? !prev->second.t->sd->complete
-                                     : prev->second.pos == SIZE_MAX || tu_unit_defines_same(name, prev->second.pos))) {
+                                     : prev->second.pos == SIZE_MAX
+                                           || (tu_unit_defines_same(name, prev->second.pos) && (cxx() || !c_unit_differs(name))))) {
                 slot = prev->second.t;
 #endif
                 if (cxx()) declare(name, EntryKind::Type, slot, 0, loc);
@@ -2156,6 +2157,7 @@ Type* Parser::enum_spec(StructDef* owner) {
         }
 #endif
         u32 tkey = 0;
+        Type* other = nullptr;
         bool in_main = in_tu_main(name_at);
         if (tu_main_lines_ && !owner && depth() == 0 && class_body_depth_ == 0
 #if FTLC_CUDA
@@ -2175,7 +2177,7 @@ Type* Parser::enum_spec(StructDef* owner) {
                 else if (prev->second.pos != SIZE_MAX && tu_first_difference(prev->second.pos, enum_at) == SIZE_MAX)
 #endif
                     prior = prev->second.t, same_as_prev = true;
-                else if (in_main) prior = nullptr;
+                else if (in_main) other = prev->second.t, prior = nullptr;
             }
             if (!in_main) tkey = 0;
         }
@@ -2216,6 +2218,13 @@ Type* Parser::enum_spec(StructDef* owner) {
                 }
             }
         } else {
+            // Another file's header defines an enumeration of this name: from here on only its includers see that one.
+            if (!other) other = prior;
+            if (other && other->is_enum && view_filter_ && !owner && depth() == 0 && class_body_depth_ == 0
+                && in_tu_main(name_at) && !tu_view_decls_.contains(other))
+                if (const EnumDef* d = enum_def(other); d->at.first != SIZE_MAX && d->at.second != tu_count_)
+                    for (auto* views : {&tu_view_decls_, &tu_view_enums_})
+                        (*views)[other].push_back({u32(d->at.second), read_of_line(toks_[d->at.first].loc().line)});
             String k = scope_prefix() + String(interner().name(name));
             enum_ty = new_enum(enum_key_used_.contains(k) ? k + "#" + std::to_string(enum_count_) : k);
         }
@@ -8199,6 +8208,8 @@ Type* Parser::tu_same_class(const TagVersion& prev, u32 name, SrcLoc loc) {
     if (k == SIZE_MAX && layout(it->second.pos) != layout(pos_)) return nullptr;
 #endif
 #if !FTLC_CUDA
+    // The same answer as for a declaration before the definition, or members could have types of the first file.
+    if (k == SIZE_MAX && !cxx() && c_unit_differs(name)) return nullptr;
     for (usize i = pos_, depth = 0; k == SIZE_MAX && !cxx() && !(tu_distinct_tags_.empty() && tu_distinct_typedefs_.empty()) && i + 1 < toks_.size(); ++i) {
         const Token& t = toks_[i];
         if (t.kind == Tok::LBrace) ++depth;
@@ -8428,6 +8439,75 @@ bool Parser::c_names_differ(usize then, usize here, usize end) {
             return tu_meanings_[{was, now}] = true;
     }
     return false;
+}
+
+#else
+// Whether this C file gives the type a meaning that differs from the one in the first file that defines it: another text,
+// or the same text with names in it that differ, such as a structure of 'pixel*' where each file defines 'pixel'.
+bool Parser::c_unit_differs(u32 name) {
+    struct Def {
+        u32 name;
+        usize from, to;
+    };
+    for (; c_scan_unit_ <= tu_count_; ++c_scan_unit_) {
+        usize i = max(c_scan_pos_, user_start_);
+        bool c_file = !unit_langs_ || !lang_at(i);
+        Vec<Def> defs;
+        auto is_tag = [&](usize k) {
+            return toks_[k].kind == Tok::KwStruct || (toks_[k].kind == Tok::Ident && toks_[k].sym == S_union);
+        };
+        for (; i < toks_.size() && toks_[i].kind != Tok::Eof && !(toks_[i].kind == Tok::Ident && toks_[i].sym == sym_tu_end_); ++i) {
+            if (!c_file) continue;
+            if (toks_[i].kind == Tok::KwTypedef) {
+                usize e = i + 1, at = 0;
+                bool nested = false;
+                for (; toks_[e].kind != Tok::Semi && toks_[e].kind != Tok::Eof; ++e) {
+                    if (is_tag(e) && toks_[e + 1].kind == Tok::Ident && toks_[e + 2].kind == Tok::LBrace)
+                        defs.push_back({toks_[e + 1].sym, e + 2, closer(e + 2)});
+                    if (toks_[e].kind == Tok::LBrace) {
+                        e = closer(e);
+                    } else if (toks_[e].kind == Tok::LParen) {
+                        // The name is in the first parentheses of 'int (*name)(int)', and before those of 'int name(int)'
+                        usize k = e + 1;
+                        while (toks_[k].kind == Tok::Star) ++k;
+                        if (!nested && toks_[k].kind == Tok::Ident && (k > e + 1 || (toks_[k + 1].kind == Tok::RParen
+                                                                                     && toks_[k + 2].kind == Tok::LParen)))
+                            at = k;
+                        nested = true;
+                        e = closer(e);
+                    } else if (toks_[e].kind == Tok::Ident && !nested) {
+                        at = e;
+                    }
+                    if (toks_[e].kind == Tok::Eof) break;  // of a bracket that nothing closes
+                }
+                if (at) defs.push_back({toks_[at].sym, i + 1, e});
+                i = e;
+            } else if (is_tag(i) && toks_[i + 1].kind == Tok::Ident && toks_[i + 2].kind == Tok::LBrace) {
+                defs.push_back({toks_[i + 1].sym, i + 2, closer(i + 2)});
+                i = closer(i + 2);
+            } else if (toks_[i].kind == Tok::LBrace) {
+                i = closer(i);
+            }
+        }
+        c_scan_pos_ = i + 1;
+        c_differ_.clear();
+        for (const Def& d : defs) {
+            bool body = toks_[d.from].kind == Tok::LBrace;
+            auto [first, fresh] = (body ? c_first_tags_ : c_first_typedefs_).try_emplace(d.name, d.from);
+            if (!fresh && tu_first_difference(first->second, d.from, !body) != SIZE_MAX) c_differ_.insert(d.name);
+        }
+        for (bool more = !c_differ_.empty(); more;) {
+            more = false;
+            for (const Def& d : defs)
+                if (!c_differ_.contains(d.name))
+                    for (usize k = d.from; k < d.to; ++k)
+                        if (toks_[k].kind == Tok::Ident && toks_[k].sym != d.name && c_differ_.contains(toks_[k].sym)) {
+                            c_differ_.insert(d.name), more = true;
+                            break;
+                        }
+        }
+    }
+    return c_differ_.contains(name);
 }
 
 #endif
@@ -9105,7 +9185,7 @@ void Parser::global_var_init(u32 name, Type* ty, DeclSpec& ds, SrcLoc loc) {
         declare(name, EntryKind::Var, target, 0, loc);
         return;
     }
-    bool own = decl_internal_ && !collecting_ && in_tu_main(loc);
+    bool own = decl_internal_ && !collecting_ && in_tu_main(loc) && !(cxx() && in_group_header(loc));
     if (own)
         if (auto it = global_decls_.find(u64{cxx() ? cur_ns_ : 0} << 32 | name); it != global_decls_.end())
             own = it->second.unit != tu_count_;
@@ -9250,6 +9330,14 @@ void Parser::global_var_init(u32 name, Type* ty, DeclSpec& ds, SrcLoc loc) {
             g->data().resize(ty->size, 0);
         } else if (g->cdata().size() < ty->size && ty->is_struct() && Types::unqual(g->ty)->sd == ty->sd) {
             g->data().resize(ty->size, 0);
+        }
+        // A C file that has its own version of the structure sees the variable with that one.
+        if (!cxx() && tu_main_lines_ && !in_runtime() && !ds.is_tls && ty->size && ty->size == g->ty->size
+            && ty->kind == g->ty->kind && !ty->is_arith() && !same_type(g->ty, ty)) {
+            g->align = u16(max<u32>(g->align, g->ty->align));
+            g->ty = ty;
+            g->referenced = g->addr_taken = g->written = true;
+            g->const_init = g->ro_image = false;
         }
         if (tu_main_lines_ && ds.is_inline && cxx() && inline_var_defined_.contains(g)) {
             init_abandoned_ = true;
