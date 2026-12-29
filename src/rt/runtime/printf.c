@@ -325,6 +325,13 @@ int sprintf(char* buf, const char* f, ...) {
   return vsnprintf(buf, 0x7fffffffUL, f, ap);
 }
 #define __FTL_WBUF_SIZE 16384
+// the number of descriptors that can have a readable stream: the usual limit of a process on Linux. A graphics driver
+// alone can hold hundreds open.
+#if defined(__ftl_windows__) || defined(__wasm__)
+#define __FTL_STREAMS 256
+#else
+#define __FTL_STREAMS 1024
+#endif
 struct __ftl_stream {
   int wmu;
   int orient;
@@ -337,7 +344,7 @@ struct __ftl_stream {
   long wn;
   char* wbuf;
 };
-struct __ftl_stream __ftl_files[256];
+struct __ftl_stream __ftl_files[__FTL_STREAMS];
 static void __ftl_wseek(long fd, struct __ftl_stream* rf) {
   if (rf->append || rf->kown == 1) return;
   __builtin_syscall(__FTL_NR_lseek, fd, rf->pos, 0);
@@ -359,7 +366,7 @@ int __ftl_wflush(long fd, struct __ftl_stream* rf) {
 }
 int __ftl_fflush_all(void) {
   int r = 0;
-  for (long fd = 3; fd < 256; fd++)
+  for (long fd = 3; fd < __FTL_STREAMS; fd++)
     if (__ftl_files[fd].used && __ftl_files[fd].wn) r |= __ftl_wflush(fd, &__ftl_files[fd]);
   return r;
 }
@@ -393,7 +400,7 @@ static int __ftl_fbuf_write_line(long fd, struct __ftl_stream* rf, const char* p
   return 1;
 }
 int __ftl_fbuf_write(long fd, const char* p, long n) {
-  if (fd < 3 || fd >= 256 || n >= __FTL_WBUF_SIZE) return 0;
+  if (fd < 3 || fd >= __FTL_STREAMS || n >= __FTL_WBUF_SIZE) return 0;
   struct __ftl_stream* rf = &__ftl_files[fd];
   if (!rf->used) return 0;
   if (!(rf->wmode & ~16)) {
@@ -496,7 +503,7 @@ __attribute__((noinline)) int __ftl_fprint_close(void* save, FILE* fp) {
 }
 __attribute__((noinline)) int __ftl_vfprintf(FILE* fp, const char* f, va_list ap) {
   long fd = (long)fp - 1;
-  if (fd >= 3 && fd < 256 && !__ftl_threaded) {
+  if (fd >= 3 && fd < __FTL_STREAMS && !__ftl_threaded) {
     struct __ftl_stream* rf = &__ftl_files[fd];
     if (rf->used && rf->wbuf && rf->wmode == 1) {
       long room = __FTL_WBUF_SIZE - rf->wn;
@@ -572,7 +579,7 @@ int fputs(const char* s, FILE* fp) {
 }
 int fputc(int c, FILE* fp) {
   long fd = (long)fp - 1;
-  if (fd >= 3 && fd < 256) {
+  if (fd >= 3 && fd < __FTL_STREAMS) {
     struct __ftl_stream* rf = &__ftl_files[fd];
     if (rf->wbuf && rf->wn < __FTL_WBUF_SIZE && rf->wmode == 1 && rf->used && !__ftl_threaded) {
       rf->wbuf[rf->wn++] = (char)c;
@@ -591,7 +598,7 @@ int fflush(FILE* fp) {
   long fd = (long)fp - 1;
   int r = 0;
   if (fp) __ftl_fsync_input(fd);
-  if (fp && fd >= 3 && fd < 256 && __ftl_files[fd].used && __ftl_files[fd].wn) r = __ftl_wflush(fd, &__ftl_files[fd]);
+  if (fp && fd >= 3 && fd < __FTL_STREAMS && __ftl_files[fd].used && __ftl_files[fd].wn) r = __ftl_wflush(fd, &__ftl_files[fd]);
   int e = errno;
   if (!fp && __ftl_fflush_hook && __ftl_fflush_hook()) r = -1;
   int err = __ftl_std_err & 2;
@@ -616,12 +623,12 @@ int putc_unlocked(int c, FILE* fp) { return fputc(c, fp); }
 int putchar_unlocked(int c) { return fputc(c, (FILE*)2); }
 int __fwriting(FILE* fp) {
   long fd = (long)fp - 1;
-  return fd == 1 || fd == 2 || (fd >= 3 && fd < 256 && __ftl_files[fd].used && (__ftl_files[fd].wn || !__ftl_files[fd].readable));
+  return fd == 1 || fd == 2 || (fd >= 3 && fd < __FTL_STREAMS && __ftl_files[fd].used && (__ftl_files[fd].wn || !__ftl_files[fd].readable));
 }
 unsigned long __fpending(FILE* fp) {
   long fd = (long)fp - 1;
   if (fd == 1) return (unsigned long)__ftl_olen;
-  return fd >= 3 && fd < 256 && __ftl_files[fd].used ? (unsigned long)__ftl_files[fd].wn : 0;
+  return fd >= 3 && fd < __FTL_STREAMS && __ftl_files[fd].used ? (unsigned long)__ftl_files[fd].wn : 0;
 }
 __thread char __ftl_strerror_buf[32];
 void __ftl_before_stderr(void);

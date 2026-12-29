@@ -2,13 +2,13 @@
 // Copyright (c) 2026 Rysana, Inc.
 
 struct __ftl_mstream { char** bufp; unsigned long* sizep; char* buf; unsigned long size; int own, writable, wide; };
-struct __ftl_mstream* __ftl_mstreams[256];
+struct __ftl_mstream* __ftl_mstreams[__FTL_STREAMS];
 int __ftl_mstream_sync(long fd, int closing) {
   if (fd < 0) {
-    for (long i = 3; i < 256; i++) if (__ftl_mstreams[i]) __ftl_mstream_sync(i, 0);
+    for (long i = 3; i < __FTL_STREAMS; i++) if (__ftl_mstreams[i]) __ftl_mstream_sync(i, 0);
     return 0;
   }
-  struct __ftl_mstream* m = fd < 256 ? __ftl_mstreams[fd] : 0;
+  struct __ftl_mstream* m = fd < __FTL_STREAMS ? __ftl_mstreams[fd] : 0;
   if (!m) return 0;
   int full = 0;
   struct __ftl_stream* r = &__ftl_files[fd];
@@ -39,13 +39,13 @@ int __ftl_mstream_sync(long fd, int closing) {
 }
 extern long (*__ftl_mstream_size)(long fd);
 static long __ftl_mstream_cap(long fd) {
-  struct __ftl_mstream* m = fd >= 0 && fd < 256 ? __ftl_mstreams[fd] : 0;
+  struct __ftl_mstream* m = fd >= 0 && fd < __FTL_STREAMS ? __ftl_mstreams[fd] : 0;
   return m && !m->bufp ? (long)m->size : -1;
 }
 FILE* __ftl_mstream_open(struct __ftl_mstream* m, const char* init, long n, int readable) {
   long fd = __ftl_above_std(__builtin_syscall(__FTL_NR_memfd_create, (long)"memstream", 1), 1);
-  if (fd >= 256) __builtin_syscall(__FTL_NR_close, fd);
-  if (fd < 0 || fd >= 256) {
+  if (fd >= __FTL_STREAMS) __builtin_syscall(__FTL_NR_close, fd);
+  if (fd < 0 || fd >= __FTL_STREAMS) {
     errno = fd < 0 ? (int)-fd : 24;
     if (m->own) free(m->buf);
     free(m);
@@ -181,8 +181,8 @@ char* hasmntopt(const struct mntent* m, const char* opt) {
   }
   return 0;
 }
-struct __ftl_flock __ftl_flocks[257];
-static int __ftl_flock_slot(FILE* f) { long i = (long)f; return i > 0 && i < 257 ? (int)i : 0; }
+struct __ftl_flock __ftl_flocks[__FTL_STREAMS + 1];
+static int __ftl_flock_slot(FILE* f) { long i = (long)f; return i > 0 && i <= __FTL_STREAMS ? (int)i : 0; }
 int ftrylockfile(FILE* f) {
   int i = __ftl_flock_slot(f), me = __ftl_gettid();
   if (__FTL_LOAD4(&__ftl_flocks[i].owner) == me) return __ftl_flocks[i].depth++, 0;

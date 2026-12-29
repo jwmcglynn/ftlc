@@ -45,7 +45,7 @@ FILE* fopen(const char* path, const char* mode) {
   if (fd < 0) { errno = (int)-fd; return (FILE*)0; }
   int readable = mode[0] == 'r' || (flags & 3) == 2;
   if (fd <= 2 && (flags & 3) != (fd ? 1 : 0)) fd = __ftl_above_std(fd, (flags & 0x80000) != 0);
-  if (fd >= 256) return readable ? __ftl_no_stream(fd) : (FILE*)(fd + 1);
+  if (fd >= __FTL_STREAMS) return readable ? __ftl_no_stream(fd) : (FILE*)(fd + 1);
   __ftl_stream_open(fd, 0, readable, mode[0] == 'a');
   return (FILE*)(fd + 1);
 }
@@ -55,17 +55,17 @@ FILE* fdopen(int fd, const char* mode) {
   if (mode[0] != 'r' && mode[0] != 'w' && mode[0] != 'a') { errno = 22; return (FILE*)0; }
   if (mode[0] == 'a' && !(fl & 1024)) __builtin_syscall(__FTL_NR_fcntl, fd, 4, fl | 1024);
   int readable = mode[0] == 'r' || strchr(mode, '+') != 0;
-  if (fd >= 256 && readable) { errno = 24; return (FILE*)0; }
-  if (fd > 2 && fd < 256 && __ftl_files[fd].used) {
+  if (fd >= __FTL_STREAMS && readable) { errno = 24; return (FILE*)0; }
+  if (fd > 2 && fd < __FTL_STREAMS && __ftl_files[fd].used) {
     long n = __builtin_syscall(__FTL_NR_fcntl, fd, 1030, 3);
     if (n < 0) { errno = (int)-n; return (FILE*)0; }
-    if (n >= 256) return __ftl_no_stream(n);
+    if (n >= __FTL_STREAMS) return __ftl_no_stream(n);
     long at = __builtin_syscall(__FTL_NR_lseek, n, 0, 1);
     __ftl_stream_open(n, at > 0 ? at : 0, readable, mode[0] == 'a');
     __ftl_files[n].twin = fd + 1, __ftl_files[fd].twin = (int)n + 1;
     return (FILE*)(n + 1);
   }
-  if (fd > 2 && fd < 256) {
+  if (fd > 2 && fd < __FTL_STREAMS) {
     long at = mode[0] != 'a' ? __builtin_syscall(__FTL_NR_lseek, fd, 0, 1) : 0;
     __ftl_stream_open(fd, at > 0 ? at : 0, readable, mode[0] == 'a');
   }
@@ -82,7 +82,7 @@ FILE* tmpfile(void) {
   }
   if (fd < 0) { errno = (int)-fd; return (FILE*)0; }
   fd = __ftl_above_std(fd, 0);
-  if (fd >= 256) return __ftl_no_stream(fd);
+  if (fd >= __FTL_STREAMS) return __ftl_no_stream(fd);
   __ftl_stream_open(fd, 0, 1, 0);
   return (FILE*)(fd + 1);
 }
@@ -95,9 +95,9 @@ static int __ftl_fclose(FILE* fp, int keep) {
     if (c < 0 && !err) errno = (int)-c;
     return c == 0 && !err ? 0 : -1;
   }
-  int full = __ftl_mstream_hook && fd < 256 && __ftl_mstream_hook(fd, 1);
+  int full = __ftl_mstream_hook && fd < __FTL_STREAMS && __ftl_mstream_hook(fd, 1);
   int err = full ? (errno = 28, -1) : 0;
-  if (fd < 256 && __ftl_files[fd].used) {
+  if (fd < __FTL_STREAMS && __ftl_files[fd].used) {
     if (__ftl_files[fd].wn) err |= __ftl_wflush(fd, &__ftl_files[fd]);
     __ftl_fsync_input(fd);
     __ftl_files[fd].used = 0;
@@ -105,7 +105,7 @@ static int __ftl_fclose(FILE* fp, int keep) {
     if (__ftl_files[fd].wbuf) free(__ftl_files[fd].wbuf);
     __ftl_files[fd].wbuf = 0;
   }
-  int t = fd < 256 ? __ftl_files[fd].twin - 1 : -1;
+  int t = fd < __FTL_STREAMS ? __ftl_files[fd].twin - 1 : -1;
   if (t >= 0) __ftl_files[fd].twin = 0;
   long c = keep ? 0 : __builtin_syscall(__FTL_NR_close, fd);
   if (t >= 0 && __ftl_files[t].twin == fd + 1) {
@@ -123,7 +123,7 @@ static void __ftl_fd_onto(long nfd, long fd, const char* mode) {
 }
 long __ftl_out_mark;
 FILE* freopen(const char* path, const char* mode, FILE* fp) {
-  if (fp && (long)fp <= 256) {
+  if (fp && (long)fp <= __FTL_STREAMS) {
     struct __ftl_stream* r = &__ftl_files[(long)fp - 1];
     r->orient = (long)fp == 2 ? 0 : 2, r->wmode &= 3;
     if ((long)fp == 2) __ftl_flush(), __ftl_out_mark = __ftl_oflushed;
@@ -152,7 +152,7 @@ FILE* freopen(const char* path, const char* mode, FILE* fp) {
       __FTL_SIN_DO(__ftl_idrop += __ftl_ilen + 2; __ftl_ipos = __ftl_ilen = __ftl_ieof = 0)
     return fp;
   }
-  if ((long)fp > 3 && (long)fp <= 256 && __ftl_files[(long)fp - 1].used
+  if ((long)fp > 3 && (long)fp <= __FTL_STREAMS && __ftl_files[(long)fp - 1].used
       && (mode[0] == 'r' || mode[0] == 'w' || mode[0] == 'a')) {
     long at = (long)fp - 1, flags = __ftl_open_flags(mode);
     __ftl_fclose(fp, 1);
@@ -173,7 +173,7 @@ FILE* freopen(const char* path, const char* mode, FILE* fp) {
   if (fp) fclose(fp);
   FILE* n = fopen(path, mode);
   long fd = (long)fp - 1, nfd = (long)n - 1;
-  if (!n || fd < 3 || fd >= 256 || nfd == fd) return n;
+  if (!n || fd < 3 || fd >= __FTL_STREAMS || nfd == fd) return n;
   __builtin_syscall(__FTL_NR_dup3, nfd, fd, strchr(mode, 'e') ? 0x80000 : 0);
   fclose(n);
   return fdopen((int)fd, mode);
@@ -188,7 +188,7 @@ static int __ftl_wflush_of(FILE* fp) {
     __ftl_std_err |= e;
     return bad ? -1 : 0;
   }
-  return fd >= 3 && fd < 256 && __ftl_files[fd].used && __ftl_files[fd].wn ? __ftl_wflush(fd, &__ftl_files[fd]) : 0;
+  return fd >= 3 && fd < __FTL_STREAMS && __ftl_files[fd].used && __ftl_files[fd].wn ? __ftl_wflush(fd, &__ftl_files[fd]) : 0;
 }
 static int __ftl_is_sin(FILE* fp) { return fp == (FILE*)1 && !__ftl_isrc && !__ftl_ifile; }
 long ftell(FILE* fp) {
@@ -1570,7 +1570,7 @@ int system(const char* command) {
 #endif
   return status;
 }
-int __ftl_popen_pid[256];
+int __ftl_popen_pid[__FTL_STREAMS];
 FILE* popen(const char* command, const char* mode) {
   int reading = 0, writing = 0, cloexec = 0;
   for (const char* m = mode; *m; m++)
@@ -1590,16 +1590,16 @@ FILE* popen(const char* command, const char* mode) {
   for (int i = 0; i < 2; i++) fds[i] = (int)__ftl_above_std(fds[i], ce);
 #if defined(__ftl_windows__)
   char* argv[] = {(char*)"sh", (char*)"-c", (char*)command, 0};
-  struct __ftl_spawn_action ends[3 + 256] = {{0, reading ? fds[1] : fds[0], reading ? 1 : 0, 0, 0}, {1, fds[0], 0, 0, 0}, {1, fds[1], 0, 0, 0}};
+  struct __ftl_spawn_action ends[3 + __FTL_STREAMS] = {{0, reading ? fds[1] : fds[0], reading ? 1 : 0, 0, 0}, {1, fds[0], 0, 0, 0}, {1, fds[1], 0, 0, 0}};
   posix_spawn_file_actions_t fa = {3, ends};
-  for (int i = 3; i < 256; i++)
+  for (int i = 3; i < __FTL_STREAMS; i++)
     if (__ftl_popen_pid[i]) ends[fa.__n++] = (struct __ftl_spawn_action){1, i, 0, 0, 0};
   int pid = -1, e = __ftl_spawn(&pid, "/bin/sh", &fa, 0, argv, environ, 0);
   if (e) errno = e;
 #else
   int pid = fork();
   if (pid == 0) {
-    for (int i = 0; i < 256; i++)
+    for (int i = 0; i < __FTL_STREAMS; i++)
       if (__ftl_popen_pid[i] && i != fds[0] && i != fds[1]) close(i);
     dup2(reading ? fds[1] : fds[0], reading ? 1 : 0);
     close(fds[0]);
@@ -1614,7 +1614,7 @@ FILE* popen(const char* command, const char* mode) {
   if (ce || cloexec)
     __builtin_syscall(__FTL_NR_fcntl, fd, 2, cloexec);
   if (pid < 0) { close(fd); return 0; }
-  if (fd >= 256) {
+  if (fd >= __FTL_STREAMS) {
     __ftl_no_stream(fd);
     waitpid(pid, 0, 0);
     errno = 24;
@@ -1665,7 +1665,7 @@ long __ftl_group_list(const char* user, unsigned gid, unsigned** out) {
 int pclose(FILE* fp) {
   int fd = (int)((long)fp - 1), status = 0;
   if (!fp) return errno = 22, -1;
-  int pid = fd >= 0 && fd < 256 ? __ftl_popen_pid[fd] : -1;
+  int pid = fd >= 0 && fd < __FTL_STREAMS ? __ftl_popen_pid[fd] : -1;
   fclose(fp);
   if (pid > 0) __FTL_CAS4(&__ftl_popen_pid[fd], pid, 0);
   if (pid <= 0) return 0;
