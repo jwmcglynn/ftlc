@@ -744,7 +744,7 @@ void MemoryWrites::add_one(const AliasInfo& ai, const Inst* i) {
             return;
         }
         case Op::VMem:
-            if (i->ops.size() == 1 || i->ty != Ty::None) return;
+            if (is_prefetch(i) || i->ty != Ty::None) return;
             unknown = calls = true;
             return;
         case Op::Syscall: unknown = calls = true; return;

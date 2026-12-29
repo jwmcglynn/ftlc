@@ -112,6 +112,9 @@
 #include "ir/dse.cpp"
 #include "ir/extend.cpp"
 #include "ir/reassoc.cpp"
+#if defined(FTL_ARCH_A64)
+#include "ir/neon.cpp"
+#endif
 #include "ir/unswitch.cpp"
 #include "ir/profile.cpp"
 #if FTL_STRUCTURE

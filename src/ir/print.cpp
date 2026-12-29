@@ -64,7 +64,7 @@ void print(const Function& f, FILE* out) {
                 print_operand(i->ops[k], out);
                 if (i->op == Op::Phi) std::fprintf(out, "]");
             }
-            if (i->op == Op::VOp || i->op == Op::VMem)
+            if (i->op == Op::VOp || i->op == Op::Neon || i->op == Op::VMem)
                 std::fprintf(out, " [%llx]", static_cast<unsigned long long>(i->imm));
             auto succ = [b](usize k) { return k < b->succs.size() ? b->succs[k]->id : -1; };
             if (i->op == Op::Br) std::fprintf(out, " b%d", succ(0));

@@ -143,6 +143,11 @@ class ExtFolder {
                 int lanes = x86_vop_mask_lanes(i->imm);
                 return lanes && lanes < 64 ? F & ~((1ull << lanes) - 1) : 0;
             }
+            case Op::Neon: {  // UMOV of a byte or a half word
+                if ((i->imm & 0xBFE0FC00) != 0x0E003C00) return 0;
+                int low = int(i->imm >> 16 & 31);
+                return low & 1 ? F & ~0xffull : low & 2 ? F & ~0xffffull : 0;
+            }
             case Op::ZExt: return c(0) | 0xffffffff00000000ull;
             case Op::SExt: return c(0) >> 31 & 1 ? c(0) | 0xffffffff00000000ull : c(0) & 0x7fffffffull;
             case Op::Trunc: return c(0) & 0xffffffffull;

@@ -1,6 +1,7 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
+#include "ir/a64_vops.h"
 #include "ir/passes.h"
 
 #include <atomic>
@@ -373,6 +374,9 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
         if (sanitize.checks && fold_ranged_checks(f)) [[unlikely]] clean();
         if (widen_sign_extensions(f)) eliminate_dead_code(f);
         if (widen_counted_extensions(f)) eliminate_dead_code(f);
+        if constexpr (target_is_a64)
+            if (GATED(any_inst(f, [](const Inst* i) { return i->op == Op::Neon || i->op == Op::VMem; }), simplify_neon(m, f)))
+                eliminate_dead_code(f);
         if (GATED(any_inst(f, [](const Inst* i) { return is_ivec_ty(i->ty); }), fold_vector_constants(m, f)))
             eliminate_dead_code(f);
         number_blocks(f);

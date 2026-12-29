@@ -10,7 +10,7 @@ extern const char* const prelude_source;
 
 namespace {
 
-constexpr const char* intrinsic_macros =
+[[maybe_unused]] constexpr const char* intrinsic_macros =
     "#define __ftl_v2(__ftl_V, __ftl_E, __ftl_a_arg, __ftl_b_arg) ({ __ftl_V __ftl_a_ = (__ftl_a_arg), __ftl_b_ = (__ftl_b_arg), r; __builtin_ftl_vop((__ftl_E), &r, &__ftl_a_, &__ftl_b_); r; })\n"
     "#define __ftl_gfa(V, P, E, N, a_arg, m_arg) ({ V __ftl_a_ = (a_arg), __ftl_m_ = (m_arg), r; if (sizeof(char[__builtin_constant_p(N) ? 1 : 2]) == 1 && __builtin_ftl_gfni()) __builtin_ftl_vop((E) | __FTL_W | __FTL_EIMM((N)), &r, &__ftl_a_, &__ftl_m_); else r = __ftl##P##_gfa(__ftl_a_, -1, __ftl_a_, __ftl_m_, (N), (E) & 1); r; })\n"
     "#define __ftl_gfak(V, P, E, N, s_arg, k_arg, a_arg, m_arg) ({ V __ftl_s_ = (s_arg), __ftl_a_ = (a_arg), __ftl_m_ = (m_arg), r; __mmask64 __ftl_k_ = (k_arg); if (sizeof(char[__builtin_constant_p(N) ? 1 : 2]) == 1 && __builtin_ftl_gfni()) __builtin_ftl_vopk((E) | __FTL_W | __FTL_EIMM((N)), &r, &__ftl_a_, &__ftl_m_, &__ftl_m_, __ftl_k_, &__ftl_s_); else r = __ftl##P##_gfa(__ftl_s_, __ftl_k_, __ftl_a_, __ftl_m_, (N), (E) & 1); r; })\n"
@@ -316,20 +316,227 @@ constexpr const char* intrinsic_macros =
     "#define _mm512_cvtps_ph(a, n) __ftl_vk1r(__m256i, __m512, __FTL_EV | __FTL_L512 | __FTL_X512 | __FTL_D256 | __FTL_E3A(0x1D) | __FTL_EIMM((int)(n)), a)\n"
     "#define _mm512_cvt_roundps_ph(a, n) _mm512_cvtps_ph(a, n)\n";
 
+#if defined(FTL_ARCH_A64)
+// The intrinsics of arm_neon.h that take a lane or a shift count are macros, because it goes into the instruction.
+// The words and types are in rt/prelude/neon.hpp. A count out of range makes the word negative, which is an error.
+constexpr const char* neon_helpers =
+    "#define __ftl_nm1(R, A, e, a) ({ A __ftl_a_ = (a); R __ftl_r_; __builtin_ftl_va1((e), &__ftl_r_, &__ftl_a_); __ftl_r_; })\n"
+    "#define __ftl_nm2(R, A, B, e, a, b) ({ A __ftl_a_ = (a); B __ftl_b_ = (b); R __ftl_r_; __builtin_ftl_va2((e), &__ftl_r_, &__ftl_a_, &__ftl_b_); __ftl_r_; })\n"
+    "#define __FTLN_IN(n, lo, hi) (((long)(n) - (lo) | (hi) - (long)(n)) >> 63)\n"
+    "#define __FTLN_PICK(c, a, b) ((b) ^ (((a) ^ (b)) & -(c)))\n"
+    "#define __FTLN_IMM(v) ((long)(v) << 16)\n"
+    // Lane numbers: where DUP and its like hold them (the size's lowest bit marks it), and where LD1 and ST1 do.
+    "#define __FTLN_L8(l) __FTLN_IMM(((long)(l) << 1 | 1) & 31)\n"
+    "#define __FTLN_L16(l) __FTLN_IMM(((long)(l) << 2 | 2) & 31)\n"
+    "#define __FTLN_L32(l) __FTLN_IMM(((long)(l) << 3 | 4) & 31)\n"
+    "#define __FTLN_L64(l) __FTLN_IMM(((long)(l) << 4 | 8) & 31)\n"
+    "#define __FTLN_P8(l) (((long)(l) & 8) << 27 | ((long)(l) & 7) << 10)\n"
+    "#define __FTLN_P16(l) (0x4000L | ((long)(l) & 4) << 28 | ((long)(l) & 3) << 11)\n"
+    "#define __FTLN_P32(l) (0x8000L | ((long)(l) & 2) << 29 | ((long)(l) & 1) << 12)\n"
+    "#define __FTLN_P64(l) (0x8400L | ((long)(l) & 1) << 30)\n"
+    // k: d or q; z: bits of an element; s: the type's suffix; m: the last lane.
+    "#define __ftl_nsh1(k, s, w, n, lo, hi, a) __ftl_nm1(__ftl_##k##s, __ftl_##k##s, (w) | __FTLN_SHAPE1##k | __FTLN_K##s | __FTLN_IN(n, lo, hi), a)\n"
+    "#define __ftl_nsh2(k, s, w, n, lo, hi, a, b) __ftl_nm2(__ftl_##k##s, __ftl_##k##s, __ftl_##k##s, (w) | __FTLN_SHAPE2##k | __FTLN_K##s | __FTLN_IN(n, lo, hi) | __FTLN_TIED, a, b)\n"
+    "#define __FTLN_SHAPE1d (__FTLN_r(1) | __FTLN_a(1))\n#define __FTLN_SHAPE1q __FTLN_Q\n"
+    "#define __FTLN_SHAPE2d (__FTLN_r(1) | __FTLN_a(1) | __FTLN_b(1))\n#define __FTLN_SHAPE2q __FTLN_Q\n"
+    "#define __FTLN_SHAPELd (__FTLN_r(1) | __FTLN_a(1))\n#define __FTLN_SHAPELq 0L\n"
+    "#define __FTLN_SHAPEAd __FTLN_a(1)\n#define __FTLN_SHAPEAq 0L\n"
+    "#define __ftl_ncvt(k, t, s, w, z, n, a) __ftl_nm1(__ftl_##k##t, __ftl_##k##s, (w) | __FTLN_IMM(2 * z - (n)) | __FTLN_SHAPE1##k | __FTLN_K##s | __FTLN_IN(n, 1, z), a)\n"
+    "#define __ftl_next(k, s, z, m, a, b, n) __ftl_nm2(__ftl_##k##s, __ftl_##k##s, __ftl_##k##s, 0x2E000000L | (long)(n) * (z / 8) << 11 | __FTLN_SHAPE2##k | __FTLN_IN(n, 0, m), a, b)\n"
+    "#define __ftl_nget(R, k, s, w, m, v, l) ((__ftl_e##s)__ftl_nm1(R, __ftl_##k##s, (w) | __FTLN_SHAPEA##k | __FTLN_IN(l, 0, m), v))\n"
+    "#define __ftl_nset(X, k, s, w, m, x, v, l) ({ X __ftl_x_ = (X)(x); __ftl_##k##s __ftl_a_ = (v), __ftl_r_; __builtin_ftl_va2((w) | __FTLN_SHAPEL##k | __FTLN_TIED | __FTLN_IN(l, 0, m), &__ftl_r_, &__ftl_a_, &__ftl_x_); __ftl_r_; })\n"
+    "#define __ftl_ndup(R, k, s, w, m, v, l) __ftl_nm1(R, __ftl_##k##s, (w) | __FTLN_SHAPEA##k | __FTLN_IN(l, 0, m), v)\n"
+    "#define __ftl_ncopy(k, j, s, z, m, n, a, l, b, o) __ftl_nm2(__ftl_##k##s, __ftl_##k##s, __ftl_##j##s, 0x6E000400L | __FTLN_L##z(l) | ((long)(o) & 15) * (z / 8) << 11 | __FTLN_SHAPEL##k | __FTLN_SHAPEA##j * 8 | __FTLN_TIED | __FTLN_IN(l, 0, m) | __FTLN_IN(o, 0, n), a, b)\n"
+    "#define __ftl_nld(k, s, w, m, p, v, l) ({ const __ftl_e##s* __ftl_p_ = (const __ftl_e##s*)(p); __ftl_##k##s __ftl_a_ = (v); __builtin_ftl_vald1((w) | __FTLN_SHAPEL##k | __FTLN_IN(l, 0, m), &__ftl_a_, __ftl_p_, &__ftl_a_); __ftl_a_; })\n"
+    "#define __ftl_nst(k, s, w, m, p, v, l) ({ __ftl_e##s* __ftl_p_ = (__ftl_e##s*)(p); __ftl_##k##s __ftl_a_ = (v); __builtin_ftl_vast1((w) | __FTLN_SHAPEA##k | __FTLN_IN(l, 0, m), __ftl_p_, &__ftl_a_); (void)0; })\n"
+    "#define __ftl_nldi(k, w, i) __builtin_ftl_vald1((w) | __FTLN_SHAPEL##k, &__ftl_a_.val[i], __ftl_p_ + i, &__ftl_a_.val[i])\n"
+    "#define __ftl_nsti(k, w, i) __builtin_ftl_vast1((w) | __FTLN_SHAPEA##k, __ftl_p_ + i, &__ftl_a_.val[i])\n"
+    "#define __ftl_nld2(k, s, w, m, p, v, l) ({ const __ftl_e##s* __ftl_p_ = (const __ftl_e##s*)(p); __ftl_##k##2##s __ftl_a_ = (v); __ftl_nldi(k, (w) | __FTLN_IN(l, 0, m), 0); __ftl_nldi(k, w, 1); __ftl_a_; })\n"
+    "#define __ftl_nld3(k, s, w, m, p, v, l) ({ const __ftl_e##s* __ftl_p_ = (const __ftl_e##s*)(p); __ftl_##k##3##s __ftl_a_ = (v); __ftl_nldi(k, (w) | __FTLN_IN(l, 0, m), 0); __ftl_nldi(k, w, 1); __ftl_nldi(k, w, 2); __ftl_a_; })\n"
+    "#define __ftl_nld4(k, s, w, m, p, v, l) ({ const __ftl_e##s* __ftl_p_ = (const __ftl_e##s*)(p); __ftl_##k##4##s __ftl_a_ = (v); __ftl_nldi(k, (w) | __FTLN_IN(l, 0, m), 0); __ftl_nldi(k, w, 1); __ftl_nldi(k, w, 2); __ftl_nldi(k, w, 3); __ftl_a_; })\n"
+    "#define __ftl_nst2(k, s, w, m, p, v, l) ({ __ftl_e##s* __ftl_p_ = (__ftl_e##s*)(p); __ftl_##k##2##s __ftl_a_ = (v); __ftl_nsti(k, (w) | __FTLN_IN(l, 0, m), 0); __ftl_nsti(k, w, 1); (void)0; })\n"
+    "#define __ftl_nst3(k, s, w, m, p, v, l) ({ __ftl_e##s* __ftl_p_ = (__ftl_e##s*)(p); __ftl_##k##3##s __ftl_a_ = (v); __ftl_nsti(k, (w) | __FTLN_IN(l, 0, m), 0); __ftl_nsti(k, w, 1); __ftl_nsti(k, w, 2); (void)0; })\n"
+    "#define __ftl_nst4(k, s, w, m, p, v, l) ({ __ftl_e##s* __ftl_p_ = (__ftl_e##s*)(p); __ftl_##k##4##s __ftl_a_ = (v); __ftl_nsti(k, (w) | __FTLN_IN(l, 0, m), 0); __ftl_nsti(k, w, 1); __ftl_nsti(k, w, 2); __ftl_nsti(k, w, 3); (void)0; })\n";
+
+String neon_macros() {
+    String r = neon_helpers;
+    // $s the type's suffix, $z its bits, $q the infix of the whole-vector forms and $k their letter, $m the last lane,
+    // $x and $X the same for the narrow type of a long or narrowing operation, $U the bit for unsigned types.
+    struct Type { const char* s; int bits; char kind; const char* wide; };
+    static constexpr Type types[] = {{"s8", 8, 's', "s16"}, {"s16", 16, 's', "s32"}, {"s32", 32, 's', "s64"},
+        {"s64", 64, 's', ""}, {"u8", 8, 'u', "u16"}, {"u16", 16, 'u', "u32"}, {"u32", 32, 'u', "u64"},
+        {"u64", 64, 'u', ""}, {"p8", 8, 'p', ""}, {"p16", 16, 'p', ""}, {"p64", 64, 'p', ""}, {"f16", 16, 'f', ""},
+        {"f32", 32, 'f', ""}, {"f64", 64, 'f', ""}};
+    const Type* t = nullptr;
+    int whole = 0;
+    auto put = [&](const char* text) {
+        r += "#define ";
+        for (const char* c = text; *c; ++c) {
+            if (*c != '$') {
+                r += *c;
+                continue;
+            }
+            switch (*++c) {
+                case 's': r += t->s; break;
+                case 'w': r += t->wide; break;
+                case 'z': r += std::to_string(t->bits); break;
+                case 'q': r += whole ? "q" : ""; break;
+                case 'k': r += whole ? 'q' : 'd'; break;
+                case 'm': r += std::to_string((whole ? 128 : 64) / t->bits - 1); break;
+                case 'M': r += std::to_string(128 / t->bits - 1); break;
+                case 'h': r += std::to_string(64 / t->bits - 1); break;
+                case 'U': r += t->kind == 'u' ? "0x20000000L" : "0L"; break;
+            }
+        }
+        r += '\n';
+    };
+    for (const Type& type : types) {
+        t = &type;
+        bool integer = t->kind == 's' || t->kind == 'u', poly = t->kind == 'p';
+        for (whole = 0; whole < 2; ++whole) {
+            if (integer) {
+                put("vshr$q_n_$s(a, n) __ftl_nsh1($k, $s, 0x0F000400L | $U | __FTLN_IMM(2 * $z - (n)), n, 1, $z, a)");
+                put("vrshr$q_n_$s(a, n) __ftl_nsh1($k, $s, 0x0F002400L | $U | __FTLN_IMM(2 * $z - (n)), n, 1, $z, a)");
+                put("vsra$q_n_$s(a, b, n) __ftl_nsh2($k, $s, 0x0F001400L | $U | __FTLN_IMM(2 * $z - (n)), n, 1, $z, a, b)");
+                put("vrsra$q_n_$s(a, b, n) __ftl_nsh2($k, $s, 0x0F003400L | $U | __FTLN_IMM(2 * $z - (n)), n, 1, $z, a, b)");
+                put("vshl$q_n_$s(a, n) __ftl_nsh1($k, $s, 0x0F005400L | __FTLN_IMM($z + (n)), n, 0, $z - 1, a)");
+                put("vqshl$q_n_$s(a, n) __ftl_nsh1($k, $s, 0x0F007400L | $U | __FTLN_IMM($z + (n)), n, 0, $z - 1, a)");
+                if (t->kind == 's')
+                    put("vqshlu$q_n_$s(a, n) __ftl_nm1(__ftl_$ku$z, __ftl_$k$s, 0x2F006400L | __FTLN_IMM($z + (n)) | __FTLN_SHAPE1$k | __FTLN_K$s | __FTLN_IN(n, 0, $z - 1), a)");
+            }
+            if (integer || poly) {
+                put("vsri$q_n_$s(a, b, n) __ftl_nsh2($k, $s, 0x2F004400L | __FTLN_IMM(2 * $z - (n)), n, 1, $z, a, b)");
+                put("vsli$q_n_$s(a, b, n) __ftl_nsh2($k, $s, 0x2F005400L | __FTLN_IMM($z + (n)), n, 0, $z - 1, a, b)");
+            }
+            if (t->kind == 'f' && t->bits >= 32) {
+                put("vcvt$q_n_s$z_$s(a, n) __ftl_ncvt($k, s$z, $s, 0x0F00FC00L, $z, n, a)");
+                put("vcvt$q_n_u$z_$s(a, n) __ftl_ncvt($k, u$z, $s, 0x2F00FC00L, $z, n, a)");
+                put("vcvt$q_n_$s_s$z(a, n) __ftl_ncvt($k, $s, s$z, 0x0F00E400L, $z, n, a)");
+                put("vcvt$q_n_$s_u$z(a, n) __ftl_ncvt($k, $s, u$z, 0x2F00E400L, $z, n, a)");
+            }
+            put("vext$q_$s(a, b, n) __ftl_next($k, $s, $z, $m, a, b, n)");
+            if (t->kind == 'f' && t->bits != 16) {
+                const bool f32 = t->bits == 32;
+                put(f32 ? "vget$q_lane_$s(v, l) __ftl_nget(float, $k, $s, 0x5E000400L | __FTLN_L$z(l) | __FTLN_r(2), $m, v, l)"
+                        : "vget$q_lane_$s(v, l) __ftl_nget(double, $k, $s, 0x5E000400L | __FTLN_L$z(l) | __FTLN_r(1), $m, v, l)");
+                put(f32 ? "vset$q_lane_$s(x, v, l) __ftl_nset(float, $k, $s, 0x6E000400L | __FTLN_L$z(l) | __FTLN_b(2), $m, x, v, l)"
+                        : "vset$q_lane_$s(x, v, l) __ftl_nset(double, $k, $s, 0x6E000400L | __FTLN_L$z(l) | __FTLN_b(1), $m, x, v, l)");
+            } else if (t->kind == 'f') {
+                put("vget$q_lane_$s(v, l) __ftl_nhalf(vget$q_lane_u16(vreinterpret$q_u16_f16(v), l))");
+                put("vset$q_lane_$s(x, v, l) vreinterpret$q_f16_u16(vset$q_lane_u16(__ftl_nbits(x), vreinterpret$q_u16_f16(v), l))");
+            } else if (t->bits == 64) {
+                put("vget$q_lane_$s(v, l) __ftl_nget(long, $k, $s, 0x4E003C00L | __FTLN_L$z(l) | __FTLN_r(4), $m, v, l)");
+                put("vset$q_lane_$s(x, v, l) __ftl_nset(long, $k, $s, 0x4E001C00L | __FTLN_L$z(l) | __FTLN_b(4), $m, x, v, l)");
+            } else {
+                put(t->kind == 's' && t->bits < 32
+                    ? "vget$q_lane_$s(v, l) __ftl_nget(int, $k, $s, 0x0E002C00L | __FTLN_L$z(l) | __FTLN_r(3), $m, v, l)"
+                    : "vget$q_lane_$s(v, l) __ftl_nget(unsigned, $k, $s, 0x0E003C00L | __FTLN_L$z(l) | __FTLN_r(3), $m, v, l)");
+                put("vset$q_lane_$s(x, v, l) __ftl_nset(unsigned, $k, $s, 0x4E001C00L | __FTLN_L$z(l) | __FTLN_b(3), $m, x, v, l)");
+            }
+            put("vdup$q_lane_$s(v, l) __ftl_ndup(__ftl_$k$s, d, $s, 0x0E000400L | __FTLN_L$z(l) | __FTLN_K$s | __FTLN_RES$k, $h, v, l)");
+            put("vdup$q_laneq_$s(v, l) __ftl_ndup(__ftl_$k$s, q, $s, 0x0E000400L | __FTLN_L$z(l) | __FTLN_K$s | __FTLN_RES$k, $M, v, l)");
+            put("vcopy$q_lane_$s(a, l, b, o) __ftl_ncopy($k, d, $s, $z, $m, $h, a, l, b, o)");
+            put("vcopy$q_laneq_$s(a, l, b, o) __ftl_ncopy($k, q, $s, $z, $m, $M, a, l, b, o)");
+            put("vld1$q_lane_$s(p, v, l) __ftl_nld($k, $s, 0x0D400000L | __FTLN_P$z(l), $m, p, v, l)");
+            put("vst1$q_lane_$s(p, v, l) __ftl_nst($k, $s, 0x0D000000L | __FTLN_P$z(l), $m, p, v, l)");
+            for (const char* n : {"2", "3", "4"}) {
+                String text = String("vld") + n + "$q_lane_$s(p, v, l) __ftl_nld" + n + "($k, $s, 0x0D400000L | __FTLN_P$z(l), $m, p, v, l)";
+                put(text.c_str());
+                text = String("vst") + n + "$q_lane_$s(p, v, l) __ftl_nst" + n + "($k, $s, 0x0D000000L | __FTLN_P$z(l), $m, p, v, l)";
+                put(text.c_str());
+            }
+            // Products with a lane.
+            for (int laneq = 0; laneq < 2; ++laneq) {
+                String lane = laneq ? "laneq" : "lane";
+                bool signed_ = t->kind == 's', product = integer && (t->bits == 16 || t->bits == 32);
+                auto by_lane = [&](const char* op) {
+                    String text = String("v") + op + "$q_" + lane + "_$s(a, v, l) v" + op + "$q_$s(a, vdup$q_" + lane + "_$s(v, l))";
+                    put(text.c_str());
+                };
+                auto by_lane3 = [&](const char* op) {
+                    String text = String("v") + op + "$q_" + lane + "_$s(a, b, v, l) v" + op + "$q_$s(a, b, vdup$q_" + lane + "_$s(v, l))";
+                    put(text.c_str());
+                };
+                auto long_by_lane = [&](const char* op, bool acc) {
+                    String high = whole ? "_high" : "";
+                    String text = String("v") + op + high + "_" + lane + "_$s(a, " + (acc ? "b, " : "") + "v, l) v" + op + high
+                        + "_$s(a, " + (acc ? "b, " : "") + "vdup$q_" + lane + "_$s(v, l))";
+                    put(text.c_str());
+                };
+                bool real = t->kind == 'f' && t->bits >= 32;
+                if (product || real) by_lane("mul");
+                if (product || (real && t->bits == 32)) by_lane3("mla"), by_lane3("mls");
+                if (real) by_lane("mulx"), by_lane3("fma"), by_lane3("fms");
+                if (product) long_by_lane("mull", false), long_by_lane("mlal", true), long_by_lane("mlsl", true);
+                if (product && signed_) {
+                    by_lane("qdmulh"), by_lane("qrdmulh");
+                    long_by_lane("qdmull", false), long_by_lane("qdmlal", true), long_by_lane("qdmlsl", true);
+                }
+            }
+        }
+        // The forms on one element work on the first element of a vector.
+        const char size = t->bits == 8 ? 'b' : t->bits == 16 ? 'h' : t->bits == 32 ? 's' : 'd';
+        whole = 0;
+        auto one = [&](const char* op, const char* args, const char* values, const char* n, const char* to = "$s") {
+            String text = String("v") + op + size + n + "_$s(" + args + ") vget_lane_" + to + "(v" + op + n + "_$s(" + values + "), 0)";
+            put(text.c_str());
+        };
+        if (integer && t->bits == 64) {
+            for (const char* op : {"shr", "rshr", "shl"}) one(op, "a, n", "vdup_n_$s(a), n", "_n");
+            for (const char* op : {"sra", "rsra", "sri", "sli"}) one(op, "a, b, n", "vdup_n_$s(a), vdup_n_$s(b), n", "_n");
+        }
+        if (integer) one("qshl", "a, n", "vdup_n_$s(a), n", "_n");
+        if (t->kind == 's') one("qshlu", "a, n", "vdup_n_$s(a), n", "_n", "u$z");
+        for (int laneq = 0; laneq < 2; ++laneq) {
+            const char* lane = laneq ? "_laneq" : "_lane";
+            String text = String("vdup") + size + lane + "_$s(v, l) vget" + (laneq ? "q" : "") + "_lane_$s(v, l)";
+            if (!poly || t->bits < 64) put(text.c_str());
+            if (t->kind == 'f' && t->bits >= 32) {
+                one("mul", "a, v, l", "vdup_n_$s(a), v, l", lane), one("mulx", "a, v, l", "vdup_n_$s(a), v, l", lane);
+                one("fma", "a, b, v, l", "vdup_n_$s(a), vdup_n_$s(b), v, l", lane);
+                one("fms", "a, b, v, l", "vdup_n_$s(a), vdup_n_$s(b), v, l", lane);
+            }
+            if (t->kind == 's' && (t->bits == 16 || t->bits == 32))
+                one("qdmulh", "a, v, l", "vdup_n_$s(a), v, l", lane), one("qrdmulh", "a, v, l", "vdup_n_$s(a), v, l", lane);
+        }
+        if (!*t->wide) continue;
+        const char wide_size = t->bits == 8 ? 'h' : t->bits == 16 ? 's' : 'd';
+        put("vshll_n_$s(a, n) __ftl_nm1(__ftl_q$w, __ftl_d$s, __FTLN_PICK((long)(n) / $z, 0x2E213800L | __FTLN_Z$s, 0x0F00A400L | $U | __FTLN_IMM($z + (n))) | __FTLN_a(1) | __FTLN_HIGH | __FTLN_IN(n, 0, $z), a)");
+        put("vshll_high_n_$s(a, n) __ftl_nm1(__ftl_q$w, __ftl_q$s, __FTLN_PICK((long)(n) / $z, 0x6E213800L | __FTLN_Z$s, 0x4F00A400L | $U | __FTLN_IMM($z + (n))) | __FTLN_IN(n, 0, $z), a)");
+        auto narrow = [&](const char* name, const char* word, bool to_unsigned) {
+            String to = to_unsigned ? "u$z" : "$s";
+            String text = String("v") + name + "_n_$w(a, n) __ftl_nm1(__ftl_d" + to + ", __ftl_q$w, " + word
+                + " | __FTLN_IMM(2 * $z - (n)) | __FTLN_r(1) | __FTLN_SHORTER | __FTLN_IN(n, 1, $z), a)";
+            put(text.c_str());
+            text = String("v") + name + "_high_n_$w(r, a, n) __ftl_nm2(__ftl_q" + to + ", __ftl_d" + to + ", __ftl_q$w, " + word
+                + " | __FTLN_Q | __FTLN_IMM(2 * $z - (n)) | __FTLN_a(1) | __FTLN_TIED | __FTLN_IN(n, 1, $z), r, a)";
+            put(text.c_str());
+            if (*name != 'q') return;
+            text = String("v") + name + wide_size + "_n_$w(a, n) vget_lane_" + to + "(v" + name + "_n_$w(vdupq_n_$w(a), n), 0)";
+            put(text.c_str());
+        };
+        narrow("shrn", "0x0F008400L", false), narrow("rshrn", "0x0F008C00L", false);
+        narrow("qshrn", "0x0F009400L | $U", false), narrow("qrshrn", "0x0F009C00L | $U", false);
+        if (t->kind == 's') narrow("qshrun", "0x2F008400L", true), narrow("qrshrun", "0x2F008C00L", true);
+    }
+    return r;
+}
+#endif
+
 String intrinsic_defs() {
     String r;
     StringView pre(Ftl::prelude_source);
-    usize at = pre.find("//@section-c immintrin.h");
+    usize at = pre.find(Ftl::target_is_a64 ? "//@section-c arm_neon.h" : "//@section-c immintrin.h");
     usize end = pre.find("\n//@section", at + 1);
     StringView sec = pre.substr(at, end - at);
     UnorderedSet<StringView> seen;
     for (usize pos = sec.find("\n#define __"); pos != StringView::npos; pos = sec.find("\n#define __", pos + 1)) {
         usize nl = sec.find('\n', pos + 1);
         StringView ln = sec.substr(pos + 1, (nl == StringView::npos ? sec.size() : nl) - pos - 1);
-        if ((ln.starts_with("#define __ftl_") || ln.starts_with("#define __FTL_")) && ln.back() != '\\') {
+        if ((ln.starts_with("#define __ftl_") || ln.starts_with("#define __FTL_") || (Ftl::target_is_a64 && ln.starts_with("#define __FTLN_"))) && ln.back() != '\\') {
             usize e = ln.find_first_of("( ", 8);
             if (!seen.insert(ln.substr(8, e - 8)).second)
-                Ftl::fatal("internal: the x86 intrinsics section defines %s twice", String(ln.substr(8, e - 8)).c_str());
+                Ftl::fatal("internal: the intrinsics section defines %s twice", String(ln.substr(8, e - 8)).c_str());
             r += ln;
             r += '\n';
         }
@@ -338,7 +545,11 @@ String intrinsic_defs() {
 }
 const String& all_intrinsic_macros() {
     static String r = [] {
+#if defined(FTL_ARCH_A64)
+        String s = intrinsic_defs() + neon_macros();
+#else
         String s = intrinsic_defs() + intrinsic_macros;
+#endif
         return s;
     }();
     return r;

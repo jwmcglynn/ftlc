@@ -338,6 +338,7 @@ bool Parser::elides(Type* st, Expr* e) {
             e->ty->is_class() && st->is_class()
             && ((!cxx() && c_types_compatible(e->ty, st)) || e->ty->sd == st->sd || is_base_of(st, e->ty, nullptr))
         )
+        && !vec_converts(st, e->ty)
         && !(cxx() && e->ty->is_struct() && e->ty->sd && st->is_class() && e->ty->sd != st->sd
              && converts_by_function(e, st));
 }

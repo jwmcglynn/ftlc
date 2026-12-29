@@ -39,7 +39,7 @@ constexpr Ty ptr_mem_ty = target_ptr_size == 4 ? Ty::I32 : Ty::I64;
     X(SExt) X(ZExt) X(Trunc) X(SExt8) X(ZExt8) X(SExt16) X(ZExt16) X(SIToF) X(UIToF) X(FToSI)     \
     X(FRound32) X(FExt) X(FTrunc) X(Bitcast)                                                      \
     X(Select) X(Call) X(Syscall) X(Phi) X(MemCopy) X(Splat) X(VSad) X(VPack) X(VLane) X(VOp) X(VToInt) X(VMem) \
-    X(VConst) X(GOp) X(Ovf) X(CallHi) X(AddC) X(SubB) X(Carry)                                                                  \
+    X(Neon) X(VConst) X(GOp) X(Ovf) X(CallHi) X(AddC) X(SubB) X(Carry)                                                          \
     X(Br) X(CondBr) X(Switch) X(Ret) X(Unreachable)
 
 enum class Op : u8 {
@@ -270,7 +270,7 @@ struct alignas(64) Inst {
 };
 static_assert(sizeof(Inst) == 64, "Inst: one cache line");
 
-[[nodiscard]] inline bool is_prefetch(const Inst* i) { return i->op == Op::VMem && i->ops.size() == 1; }
+[[nodiscard]] inline bool is_prefetch(const Inst* i) { return i->op == Op::VMem && i->ops.size() == 1 && i->ty == Ty::None; }
 [[nodiscard]] inline AsmOp asm_kind(const Inst* i) { return asm_imm_kind(i->imm); }
 [[nodiscard]] inline i64 asm_arg(const Inst* i) { return asm_imm_arg(i->imm); }
 inline constexpr u32 asm_plain_access = 16;

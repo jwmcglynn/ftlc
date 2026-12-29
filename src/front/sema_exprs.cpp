@@ -1155,6 +1155,20 @@ bool Parser::vec_differs_in_sign(Type* a, Type* b) const {
         && a->base->is_integer() && b->base->is_integer() && a->base->size == b->base->size;
 }
 
+// The implicit conversions between vector types of one size: on arm64 all of them, as with Clang, elsewhere those that
+// differ in sign only. A C file in a program with C++ files can see the types of the library as classes, not as its own
+// vectors, so in C types with the same elements convert too.
+bool Parser::vec_converts(Type* to, Type* from) {
+    Type *a = nullptr, *b = nullptr;
+    i64 na = 0, nb = 0;
+    if (!to->is_struct() || !from->is_struct() || unqual(to)->sd == unqual(from)->sd || in_runtime()
+        || (cxx() && !target_is_a64) || !is_vec(to) || !is_vec(from) || !vec_shape(to, a, na) || !vec_shape(from, b, nb))
+        return vec_differs_in_sign(to, from);
+    a = unqual(a), b = unqual(b);
+    if (na * a->size != nb * b->size) return false;
+    return target_is_a64 || same_type(a, b) || (a->is_integer() && b->is_integer() && a->size == b->size);
+}
+
 bool Parser::is_vector_like(Type* t) const {
     if (is_gnu_vector(t)) return true;
     return t->is_struct() && !t->sd->user_class && (t->size == 16 || t->size == 32 || t->size == 64)
@@ -2819,7 +2833,7 @@ Expr* Parser::assign(Expr* l, Expr* r, bool user) {
             temp_dtor(t);
             return comma(init, copy_into(l, as_xvalue(var_ref(t, r->loc)), r->loc));
         }
-        if (vec_differs_in_sign(l->ty, r->ty) || vec_mask_to(l->ty, r))
+        if (vec_converts(l->ty, r->ty) || vec_mask_to(l->ty, r))
             return copy_into(l, reinterpret128(r, unqual(l->ty)), l->loc);
         if (cxx() && r->ty->is_struct() && r->ty->sd != l->ty->sd && !is_base_of(l->ty, r->ty, nullptr))
             for (const auto& u : l->ty->sd->using_from)

@@ -99,6 +99,7 @@ inline bool target_host_function(StringView name) {
 inline bool plain_char_signed = arch_info.char_signed;
 inline constexpr LongDouble target_long_double = arch_info.long_double;
 inline constexpr bool target_is_x64 = arch_info.arch == Arch::X64;
+inline constexpr bool target_is_a64 = arch_info.arch == Arch::A64;
 
 template <class T>
 constexpr T per_arch(T x64, T a64, T wasm) {

@@ -5368,6 +5368,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     }
     Type* gnu_vector(Type* elem, i64 bytes, SrcLoc loc);
     bool vec_differs_in_sign(Type* a, Type* b) const;
+    bool vec_converts(Type* to, Type* from);
     bool is_vector_like(Type* t) const;
     Expr* vec_neon(ExprKind op, Type* vt, Type* rt, Var* a, Var* b, Expr*& seq, SrcLoc loc);
     Expr* neon_shuffle(Var* x, Var* y, const Vec<i64>& idx, i64 lane_bytes, SrcLoc loc);

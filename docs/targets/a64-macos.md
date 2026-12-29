@@ -62,3 +62,20 @@ system's.
   (`0x5f0000000000`). If something else has that place, the program ends with a message. `dlsym` still does not find the
   program's own functions.
 
+## `<arm_neon.h>`
+
+`<arm_neon.h>` works in C and C++ on macOS and Linux, and `__ARM_NEON` is defined. It has the integer, polynomial,
+`float` and `double` intrinsics of ARMv8.0, including those with `_lane`, `_laneq`, `_n` and `_high`, the table lookups,
+and loads and stores of up to four vectors. Most of them are one instruction.
+
+- Not there: `poly128_t`, `bfloat16`, arithmetic on `float16x4_t` and `float16x8_t` (only loads, stores, moves and
+  conversions), a few scalar forms (`vqdmullh_s16`, `vqdmlalh_s16`, `vrecpxs_f32`, `vpmaxs_f32`, `vcvtxd_f32_f64`,
+  `vcvts_n_f32_s32` and their relatives), and the intrinsics of optional extensions: AES (with `vmull_p64`), SHA, dot
+  product, matrix multiplication, `vcmla`, `vqrdmlah`, `vrnd32x`. Their `__ARM_FEATURE_` macros are not defined.
+- Vectors of the same size convert to each other without a cast, as with Clang.
+- `poly8x8_t` is the same type as `uint8x8_t`, and so on, so functions cannot be overloaded on the two.
+- `float16x4_t` and `float16x8_t` have no operators and no subscripts.
+- `vfmaq_f32(a, b, c)` is fused. `a + b * c` is not: GCC and Clang may fuse it.
+- When more than one operand of `vfma`, `vfms`, `vmla` or `vmls` is a NaN, the NaN of the result can be another one
+  than with Clang.
+- An assembly file (`.S`) is accepted only if nothing is left of it after preprocessing.
