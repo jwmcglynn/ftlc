@@ -340,6 +340,11 @@ Stmt* Parser::asm_stmt(SrcLoc loc) {
                 t = x64, known = true;
                 break;
             }
+    if (arch_info.arch == Arch::A64 && t == "rbit %0,%1" && outs.size() == 1 && ins.size() == 1 && outs[0].con == "=r"
+        && outs[0].e->is_lvalue() && outs[0].e->ty->is_integer() && outs[0].e->ty->size == 8 && ins[0].con == "r"
+        && ins[0].e->ty->is_integer() && ins[0].e->ty->size == 8)
+        return expr_stmt(cast(assign(outs[0].e, cast(asm_expr(AsmOp::Rbit, 0, {cast(decay(ins[0].e), long_type)}, loc), outs[0].e->ty)),
+                              void_type), loc);
     if (!known) fatal(loc, "inline assembly for target {} is not supported by FTLC yet",
                       target_name());
     auto reg_of = [&](const Operand& op) -> String {
