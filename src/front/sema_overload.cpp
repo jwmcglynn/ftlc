@@ -1435,13 +1435,21 @@ bool Parser::list_converts(Type* b, Expr* a) {
         }
     if (!user_ctor) return list_fits_aggregate(a, b);
     if (a->args().empty()) return dflt || il_ctor;
+    // Each level of nested braces asks about the levels in it several times: without the answers of the call around this
+    // one, the time would grow exponentially.
+    Pair<const Expr*, const StructDef*> asked{a, b->sd};
+    if (list_probe_depth_)
+        if (auto it = list_probed_.find(asked); it != list_probed_.end()) return it->second;
     InitKind k = b->sd->user_class || lib_tmpl(b, "pair") ? InitKind::List : InitKind::CopyList;
     bool sv = exchange(ics_list_probe_, true);
+    ++list_probe_depth_;
     bool ok = probe_list(a, [&] {
         Var* t = new_temp(Types::unqual(b), a->loc);
         return list_init(Types::unqual(b), var_ref(t, a->loc), a, a->loc, k) != nullptr;
     });
     ics_list_probe_ = sv;
+    if (--list_probe_depth_) list_probed_[asked] = ok;
+    else list_probed_.clear();
     return ok;
 }
 

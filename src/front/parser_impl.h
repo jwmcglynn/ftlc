@@ -2310,6 +2310,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool req_plain_ = false;
     bool in_concept_ = false;
     bool ics_list_probe_ = false;
+    int list_probe_depth_ = 0;
+    UnorderedMap<Pair<const Expr*, const StructDef*>, bool, PtrPairHash> list_probed_;    // in the outermost list_converts
     bool in_vtmpl_ = false;
     bool sfinae_fails(bool sure = false) { return sfinae_ && (sfinae_fail_ = true, sure_fail_ |= sure, true); }
     bool pack_types_ = false;
