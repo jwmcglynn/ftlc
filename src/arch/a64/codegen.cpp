@@ -3212,6 +3212,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         u32 size = arg == 1 ? 0 : arg == 2 ? 1 : arg == 4 ? 2 : 3;
         switch (k) {
             case AsmOp::Trap: a_.ins(brk0() | 1000u << 5); break;
+            case AsmOp::Rbit: a_.ins(rbit(1, X0, X0)); break;
             case AsmOp::A64Word: a_.ins(u32(asm_arg(i))); break;
             case AsmOp::ClearCache: clear_cache(); break;
             case AsmOp::FrameAddr: a_.ins(mov_sp(X0, FP)); break;
