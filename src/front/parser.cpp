@@ -1692,23 +1692,38 @@ void Parser::end_translation_unit() {
             if (k->is_ctor) any = true, used |= k->body || k->referenced || k->queued;
         return !any || used;
     };
+    auto templated = [](const Type* c) {
+        while (c && !c->sd->tmpl) c = c->sd->outer;
+        return c != nullptr;
+    };
     drain_lazy();
     unit_weak_end();
-    for (usize i = unit_member_defs_ ? 0 : poly_unit_start_; i < poly_classes_.size(); ++i)
-        for (Func* m : poly_classes_[i]->sd->methods) {
-            const TemplateDef* td = poly_classes_[i]->sd->tmpl;
-            if (!m->is_virtual || m->body) continue;
-            SrcLoc at = m->implicit && poly_classes_[i]->sd->def_pos ? toks_[poly_classes_[i]->sd->def_pos].loc() : m->loc;
-            if (i >= poly_unit_start_ && m->lazy
-                && (td ? constructed(poly_classes_[i]) : !m->runtime && in_tu_main(at) && !(m->implicit && in_group_header(at)) && !in_group_header(m->loc)))
-                lazy_queue_.push_back(m);
-            else if (td && !m->lazy && !m->queued && any_of(td->members, [&](const TemplateDef* d) {
-                         return d->name == m->method
-                             && (d->pos >= tu_start_ || (i >= poly_unit_start_ && constructed(poly_classes_[i])));
-                     }))
-                lazy_queue_.push_back(m), unit_end_made_.insert(m);
+    // A virtual function made here may construct the first object of another class, whose virtual functions then also
+    // need this file's own names: repeat until nothing is added.
+    UnorderedSet<const Func*> tried;
+    auto make_virtuals = [&](usize from) {
+        for (;; from = poly_unit_start_) {
+            for (usize i = from; i < poly_classes_.size(); ++i)
+                for (Func* m : poly_classes_[i]->sd->methods) {
+                    Type* c = poly_classes_[i];
+                    const TemplateDef* td = c->sd->tmpl;
+                    if (!m->is_virtual || m->body || tried.contains(m)) continue;
+                    SrcLoc at = m->implicit && c->sd->def_pos ? toks_[c->sd->def_pos].loc() : m->loc;
+                    if (i >= poly_unit_start_ && m->lazy
+                        && (templated(c) ? constructed(c)
+                                         : !m->runtime && in_tu_main(at) && !(m->implicit && in_group_header(at)) && !in_group_header(m->loc)))
+                        lazy_queue_.push_back(m), tried.insert(m);
+                    else if (td && !m->lazy && !m->queued && any_of(td->members, [&](const TemplateDef* d) {
+                                 return d->name == m->method
+                                     && (d->pos >= tu_start_ || (i >= poly_unit_start_ && constructed(c)));
+                             }))
+                        lazy_queue_.push_back(m), unit_end_made_.insert(m), tried.insert(m);
+                }
+            if (lazy_queue_.empty()) break;
+            drain_lazy();
         }
-    drain_lazy();
+    };
+    make_virtuals(unit_member_defs_ ? 0 : poly_unit_start_);
     for (bool more = true; more;) {
         more = false;
         usize queued = lazy_queue_.size();
@@ -1718,7 +1733,7 @@ void Parser::end_translation_unit() {
         for (usize k = fid_unit_start_; k < func_by_id_.size(); ++k)
             if (Func* f = func_by_id_[k]; !f->body && !f->queued && f->lazy && !f->runtime && f->address_used)
                 f->queued = more = true, lazy_queue_.push_back(f);
-        if (more) drain_lazy();
+        if (more) drain_lazy(), make_virtuals(poly_unit_start_);
     }
     fid_unit_start_ = func_by_id_.size();
     poly_unit_start_ = poly_classes_.size();
