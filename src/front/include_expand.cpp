@@ -201,6 +201,7 @@ bool file_exists(const String& path) { return !file_id(path).empty(); }
 struct IncludeFiles {
     Vec<String> dirs;
     usize quote_dirs = 0;
+    usize after_dirs = 0;  // the last ones, for headers that FTLC does not have itself
     UnorderedMap<String, String> exists_cache{};
     UnorderedMap<String, String> canon_cache{};
     UnorderedMap<String, usize> sizes{};
@@ -278,6 +279,7 @@ struct IncludeFiles {
         for (usize k = max(usize(max(from, 0)), angle ? quote_dirs : 0); k < dirs.size(); ++k)
             if (String path = dirs[k] + "/" + n; !(skip && absent(k, n)) && !id_of(path, k, n.c_str()).empty()) {
 #endif
+                if (k >= dirs.size() - after_dirs && Ftl::builtin_header(name, true, true)) return "";
                 if (at) *at = int(k);
                 return path;
             }
@@ -700,13 +702,13 @@ struct IncludePlan : Ftl::ProgramFiles {
     UnorderedMap<String, u32> ids, canon_ids;
     Vec<Unique<String>> late_owned;
     Vec<u32> head_lines;
-    Vec<Pair<Vec<String>, usize>> searches;
+    Vec<std::tuple<Vec<String>, usize, usize>> searches;
     Vec<u8> search_cxx;
     Vec<u32> search_of;
     u32 search_now = 0;
     IncludeFiles& search(u32 f) {
         if (searches.size() > 1 && search_of[f] != search_now)
-            search_now = search_of[f], std::tie(files->dirs, files->quote_dirs) = searches[search_now];
+            search_now = search_of[f], std::tie(files->dirs, files->quote_dirs, files->after_dirs) = searches[search_now];
         return *files;
     }
     String key(const String& found, u32 s) const { return searches.size() > 1 ? found + '\n' + std::to_string(s) : found; }
@@ -886,7 +888,7 @@ struct IncludePlan : Ftl::ProgramFiles {
     }
     bool build_units(const Vec<String>& targets, const Vec<Ftl::ProgramFiles::UnitFiles>& us,
                      const Vec<Pair<StringView, StringView>>& roots, const Vec<u32>& unit_search) {
-        std::tie(files->dirs, files->quote_dirs) = searches[0];
+        std::tie(files->dirs, files->quote_dirs, files->after_dirs) = searches[0];
         usize total = 0;
         for (const String& t : targets) total += t.size() + 4;
         for (auto [a, b] : roots) total += a.size() + b.size() + 4;
