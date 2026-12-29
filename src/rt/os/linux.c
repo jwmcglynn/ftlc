@@ -990,6 +990,12 @@ int faccessat(int dirfd, const char* path, int mode, int flags) {
 int wait4(int pid, int* status, int options, struct rusage* ru) {
   return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_wait4, pid, (long)status, options, (long)ru));
 }
+#if defined(__APPLE__)
+typedef int idtype_t;
+int waitid(idtype_t which, unsigned id, siginfo_t* info, int options) {
+  return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_waitid, (long)which, (long)id, (long)info, options, 0));
+}
+#endif
 int setpriority(int which, unsigned who, int prio) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_setpriority, which, who, prio)); }
 int getpriority(int which, unsigned who) {
   long r = __ftl_sysret(__builtin_syscall(__FTL_NR_getpriority, which, who));

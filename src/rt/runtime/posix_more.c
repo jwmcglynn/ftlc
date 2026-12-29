@@ -1122,3 +1122,62 @@ int getlogin_r(char* buf, unsigned long len) {
   return r;
 }
 #endif
+
+// Stack capture (<unwind.h>). FTLC writes no unwind tables, so a walk knows one frame, the caller of _Unwind_Backtrace,
+// and then reports the end of the stack, as other unwinders do at a function without tables.
+typedef enum {
+  _URC_NO_REASON = 0,
+  _URC_FOREIGN_EXCEPTION_CAUGHT = 1,
+  _URC_FATAL_PHASE2_ERROR = 2,
+  _URC_FATAL_PHASE1_ERROR = 3,
+  _URC_NORMAL_STOP = 4,
+  _URC_END_OF_STACK = 5,
+  _URC_HANDLER_FOUND = 6,
+  _URC_INSTALL_CONTEXT = 7,
+  _URC_CONTINUE_UNWIND = 8
+} _Unwind_Reason_Code;
+struct _Unwind_Context { unsigned long __ip; };
+typedef _Unwind_Reason_Code (*_Unwind_Trace_Fn)(struct _Unwind_Context*, void*);
+unsigned long _Unwind_GetIP(struct _Unwind_Context* c) { return c->__ip; }
+unsigned long _Unwind_GetIPInfo(struct _Unwind_Context* c, int* before) {
+  *before = 0;
+  return c->__ip;
+}
+__attribute__((noinline)) _Unwind_Reason_Code _Unwind_Backtrace(_Unwind_Trace_Fn fn, void* arg) {
+  struct _Unwind_Context c = {(unsigned long)__builtin_return_address(0)};
+  return fn(&c, arg) == _URC_NO_REASON ? _URC_END_OF_STACK : _URC_FATAL_PHASE1_ERROR;
+}
+#if !defined(__APPLE__)
+// <execinfo.h> knows one frame for the same reason.
+__attribute__((noinline)) int backtrace(void** frames, int size) {
+  if (size < 1) return 0;
+  frames[0] = __builtin_return_address(0);
+  return 1;
+}
+static int __ftl_frame_text(char* out, void* frame) {
+  unsigned long v = (unsigned long)frame;
+  int digits = 1, n = 0;
+  while (digits < 16 && v >> (4 * digits)) digits++;
+  out[n++] = '[', out[n++] = '0', out[n++] = 'x';
+  while (digits--) out[n++] = "0123456789abcdef"[v >> (4 * digits) & 15];
+  out[n++] = ']';
+  return n;
+}
+char** backtrace_symbols(void* const* frames, int size) {
+  if (size < 0) size = 0;
+  char** r = (char**)malloc(size * (sizeof(char*) + 24) + 1);
+  if (!r) return 0;
+  char* text = (char*)(r + size);
+  for (int i = 0; i < size; i++, text += 24) r[i] = text, text[__ftl_frame_text(text, frames[i])] = 0;
+  return r;
+}
+// Signal handlers call this one, so it does not allocate.
+void backtrace_symbols_fd(void* const* frames, int size, int fd) {
+  for (int i = 0; i < size; i++) {
+    char line[24];
+    int n = __ftl_frame_text(line, frames[i]);
+    line[n++] = '\n';
+    if (write(fd, line, n) < 0) return;
+  }
+}
+#endif
