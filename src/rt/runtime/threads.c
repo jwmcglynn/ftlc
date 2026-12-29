@@ -189,8 +189,13 @@ struct __ftl_thread {
   long map_size;
   struct __ftl_thread* next_dead;
   unsigned long sigmask;
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
   long stack_top, stack_size;
+#endif
+#if defined(__APPLE__)
+  long host;  // the system's handle of a thread with its own stack, for the join
+#endif
+#if defined(__linux__)
   int cancel_lock, cancel_pending;
   int* cancel_wait;
 #endif
@@ -418,7 +423,7 @@ void __ftl_fork_after(int child) {
     if (f) f();
   }
 }
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 struct __ftl_thread* __ftl_thread_create_stack(void* (*fn)(void*), void* arg, long stack, unsigned long* out, long top);
 #endif
 extern pthread_attr_t __ftl_default_attr;
@@ -426,8 +431,8 @@ int pthread_create(pthread_t* t, const pthread_attr_t* a, void* (*f)(void*), voi
   if (a && (unsigned long)a->__stack > (1UL << 62)) return 22;
   long stack = a && a->__stack ? a->__stack : __ftl_default_attr.__stack;
   struct __ftl_thread* h;
-#if defined(__linux__)
-  if (a && a->__r[1]) h = __ftl_thread_create_stack(f, arg, stack, t, a->__r[1]);
+#if defined(__linux__) || defined(__APPLE__)
+  if (a && a->__stack && a->__r[1]) h = __ftl_thread_create_stack(f, arg, stack, t, a->__r[1]);
   else
 #endif
     h = __ftl_thread_create(f, arg, stack, t);
@@ -510,6 +515,9 @@ int pthread_attr_getstacksize(const pthread_attr_t* a, unsigned long* n) {
   return 0;
 }
 int pthread_attr_setstack(pthread_attr_t* a, void* addr, unsigned long n) {
+#if defined(__APPLE__)
+  if (((unsigned long)addr | n) & 16383) return 22;
+#endif
   int e = pthread_attr_setstacksize(a, n);
   if (!e) a->__r[1] = (long)addr + (long)n;
   return e;
@@ -594,7 +602,7 @@ int pthread_getattr_np(pthread_t t, pthread_attr_t* a) {
     a->__r[0] = 0;
     __ftl_main_stack(&lo, &hi);
   }
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
   else if (h->stack_top) {
     a->__r[0] = 0;
     a->__r[1] = h->stack_top;
@@ -602,7 +610,8 @@ int pthread_getattr_np(pthread_t t, pthread_attr_t* a) {
     return 0;
   }
 #endif
-  else lo = (long)h->map + 4096, hi = (long)h->map + h->map_size;
+  // The thread's variables are above its stack.
+  else lo = (long)h->map + 4096, hi = ((((long)h - 64) & -__ftl_tls_info[3]) - __ftl_tls_info[1]) & ~15L;
   a->__stack = hi > lo ? hi - lo : __ftl_thread_stack;
   a->__r[1] = lo + a->__stack;
   return 0;
@@ -614,6 +623,7 @@ int pthread_getattr_default_np(pthread_attr_t* a) {
   return 0;
 }
 int pthread_setattr_default_np(const pthread_attr_t* a) {
+  if (a->__r[1]) return 22;  // as in glibc: threads cannot share a stack
   __ftl_default_attr = *a;
   return 0;
 }

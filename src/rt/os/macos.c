@@ -797,6 +797,7 @@ void __ftl_host_init(char* tcb, int argc, char** argv) {
   }
 }
 __attribute__((noinline)) void __ftl_host_thread(struct __ftl_thread* t) {
+  t->host = __darwin_pthread_self();
   __darwin_pthread_setspecific(__ftl_tls_key, (char*)(((long)t - 64) & -__ftl_tls_info[3]));
   __FTL_CAS4(&t->tid, -1, (int)__darwin_pthread_mach_thread_np(__darwin_pthread_self()));
 }
@@ -804,8 +805,10 @@ __attribute__((noinline)) long __ftl_clone(long stack, char*, int* ptid, int*, c
   long attr[8], th;
   unsigned long size = ((unsigned long)stack + 16383) & ~16383UL;
   __darwin_pthread_attr_init(attr);
-  __darwin_pthread_attr_setdetachstate(attr, 2);
-  int e = __darwin_pthread_attr_setstacksize(attr, size);
+  // The system uses the stack until its own end of the thread, which __ftl_host_join waits for.
+  __darwin_pthread_attr_setdetachstate(attr, t->stack_top ? 1 : 2);
+  long low = (t->stack_top - t->stack_size + 16383) & ~16383L;
+  int e = t->stack_top ? __darwin_pthread_attr_setstack(attr, (void*)low, (unsigned long)(t->stack_top - low)) : __darwin_pthread_attr_setstacksize(attr, size);
   *ptid = -1;
   if (!e) e = __darwin_pthread_create(&th, attr, __ftl_host_entry(1), t);
   __darwin_pthread_attr_destroy(attr);
@@ -813,6 +816,9 @@ __attribute__((noinline)) long __ftl_clone(long stack, char*, int* ptid, int*, c
   if (e) return *ptid = 0, -__ftl_mac_errno(e);
   while (__FTL_LOAD4(ptid) == -1) __darwin_sched_yield();
   return 1;
+}
+void __ftl_host_join(struct __ftl_thread* t) {
+  if (t->stack_top) __darwin_pthread_join(t->host, 0);
 }
 long __FTL_NR_set_tid_address(long, long, long, long, long, long) { return 0; }
 long __FTL_NR_exit(long code, long, long, long, long, long) {
