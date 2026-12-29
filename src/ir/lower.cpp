@@ -537,7 +537,7 @@ class Lowerer {
                 mod.library_calls[irf] = it->second;
                 continue;
             }
-            opts.undefined->push_back({g, u, irf});
+            opts.undefined->push_back({g, u, irf, Lowerer::undefined_at(g, u)});
         }
         if (opts.debug) {
             Lowerer l(sh, top);
@@ -712,14 +712,16 @@ class Lowerer {
         }
         diag_finish();
     }
-    static void report_one_undefined(Program& prog, Func* g, Func* user, const Vec<String>* units) {
+    static SrcLoc undefined_at(const Func* g, const Func* user) {
+        const Expr* use = user && !user->runtime ? use_in(user->body, g) : nullptr;
+        return use ? use->loc : SrcLoc{};
+    }
+    static void report_one_undefined(Program& prog, Func* g, Func* user, SrcLoc use, const Vec<String>* units) {
         if (diag_error_limit_reached()) return;
         String sig = Types::signature(g, true);
         StringView name = interner().name(g->name);
-        const Expr* use = user && !user->runtime ? use_in(user->body, g) : nullptr;
-        if (use && !use->loc.line) use = nullptr;
         if (const AbsentFacility* what = g->runtime || !g->cls ? absent_facility(name) : nullptr)
-            fatal_absent(use ? name_loc(use->loc, g) : SrcLoc{}, name, *what,
+            fatal_absent(use.line ? name_loc(use, g) : SrcLoc{}, name, *what,
                          user && user->runtime ? Types::signature(user, true).c_str() : nullptr);
         Func* best = nullptr;
         auto dist = [&](const Func* f) {
@@ -765,7 +767,7 @@ class Lowerer {
         if (!best && !g->runtime && dot != StringView::npos && file.substr(dot + 1).starts_with('h'))
             diag_help("if a library defines it, add the library's sources to the command (FTLC does not link prebuilt "
                       "libraries)");
-        if (use) diag_secondary(name_loc(use->loc, g), 0, "used here, in '{}'", Types::signature(user, true));
+        if (use.line) diag_secondary(name_loc(use, g), 0, "used here, in '{}'", Types::signature(user, true));
         if (units && !units->empty()) {
             String list;
             for (usize k = 0; k < units->size() && k < 4; ++k) list += (k ? ", " : "") + (*units)[k];
@@ -3558,6 +3560,17 @@ class Lowerer {
                     if (e->fn->ty->base->is_float()) return fconst(0);
                     return iconst(0, e->fn->ty->base->kind == TypeKind::Void ? Ty::I64 : abi_ty(e->fn->ty->base));
                 }
+                if (!e->fn->body && !e->fn->link && !prog_.other_type_arms.empty()) [[unlikely]]
+                    if (auto it = prog_.other_type_arms.find(src_);
+                        it != prog_.other_type_arms.end() && it->second.contains(e->fn)) {
+                        emit(Op::Syscall, Ty::I64)->imm = asm_imm(AsmOp::Trap);
+                        emit(Op::Unreachable, Ty::None);
+                        set_block(new_block());
+                        Type* t = e->fn->ty->base;
+                        if (t->is_aggregate()) return new_alloca(t->size, t->align);
+                        if (t->is_float()) return fconst(0);
+                        return iconst(0, t->kind == TypeKind::Void ? Ty::I64 : abi_ty(t));
+                    }
                 bool terminate = e->fn == prog_.throw_point && !handlers();
                 Function* callee = func_of(terminate ? prog_.uncaught : e->fn);
                 f_->calls_vec_alloc |= callee->vec_alloc;
@@ -3874,7 +3887,7 @@ class Lowerer {
 Module lower(Program& prog, const LowerOptions& opts) { return Lowerer::run(prog, opts); }
 
 void report_undefined(Program& prog, const Vec<UndefinedUse>& undefined, const Vec<String>* units) {
-    for (const UndefinedUse& u : undefined) Lowerer::report_one_undefined(prog, u.fn, u.user, units);
+    for (const UndefinedUse& u : undefined) Lowerer::report_one_undefined(prog, u.fn, u.user, u.at, units);
     diag_finish();
 }
 
