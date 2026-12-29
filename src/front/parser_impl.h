@@ -175,7 +175,6 @@ struct TemplateDecl {
     bool class_fwd = false;
     bool ttp_exact = false;
     bool ttp_pack = false;
-    u16 sig_required = 0;
     usize pos = 0;
     u32 guide_ret = 0;
     u32 sig_params = 0;
@@ -183,6 +182,8 @@ struct TemplateDecl {
     u32 body_pos = 0;
     u32 var_init = 0;
     u32 head_req_pos = 0, trailing_req_pos = 0;
+    u16 sig_required = 0;
+    bool other_unit = false;
     ThinVec<TParamDef> params;
     Type* pattern = nullptr;
     TemplateDef* next = nullptr;
@@ -1889,6 +1890,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool hides_template(TemplateDef* x, TemplateDef* y);
     int partial_spec_order(TemplateDef* td, TemplateDef* x, TemplateDef* y);
     TemplateDef* pick_partial(TemplateDef* td, const Vec<TArg>& args, Vec<TArg>& out);
+    void note_partial(TemplateDef* ps);
+    void add_partial(TemplateDef* primary, TemplateDef* ps);
     u64 fixed_partial_args(const TemplateDef* td, const TemplateDef* ps, const Vec<TArg>& pat) const;
     const Vec<TArg>* partial_pattern(TemplateDef* td, TemplateDef* ps, usize nargs);
     Type* partial_nttp_type(TemplateDef* ps, usize j);
@@ -3110,6 +3113,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     u32 find_member_off(Type* cls, HookId field);
     bool decl_internal_ = false;
     Vec<Pair<u32, void*>> tu_local_;
+    Vec<TemplateDef*> tu_partials_, group_partials_;
     UnorderedSet<Func*> tu_funcs_;
     Vec<Pair<u32, Func*>> tu_main_funcs_;
     UnorderedSet<Func*> tu_hdr_redeclared_;
@@ -3131,6 +3135,10 @@ class Parser : TokenCursor, ParseState, SoftState {
     Vec<HdrExtern> tu_hdr_externs_;
     Var* outer_var(u32 sym, u32 ns, Type* ty, bool tls, bool is_const, SrcLoc loc, bool undef = false, bool hide = false);
     void unit_funcs_end();
+    bool in_unnamed_ns(u32 ns) const {
+        while (ns && nss_[ns].sym) ns = nss_[ns].parent;
+        return ns != 0;
+    }
     Func* unhide_func(u32 name, Type* ty, const ParamCv& pcv);
     Vec<Pair<u32, Type*>> tu_tags_;
     Vec<Pair<u32, void*>> group_local_;
@@ -3160,6 +3168,10 @@ class Parser : TokenCursor, ParseState, SoftState {
     [[gnu::noinline]] void tu_tag(u32 key, Type* t, SrcLoc loc) {
         (in_group_header(loc) ? group_tags_ : tu_tags_).push_back({key, t});
     }
+    bool c_unit_differs(u32 name);
+    usize c_scan_unit_ = 0, c_scan_pos_ = 0;
+    UnorderedMap<u32, usize> c_first_tags_, c_first_typedefs_;
+    UnorderedSet<u32> c_differ_;
     bool in_group_header(SrcLoc loc) const {
         return tu_main_lines_ && main_line(loc.line) == 2;
     }
@@ -3300,6 +3312,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     u32 read_of_line(u32 line) const;
     bool reads_have(const Vec<u32>& reads, u32 read) const;
     bool unseen_exact(const void* p) const;
+    UnorderedMap<const void*, Vec<Pair<u32, u32>>> c_linkage_views_;
+    bool fn_seen_here(Func* f, u32 sym, SrcLoc loc);
     bool view_hides(const void* p, bool enums = false, bool exact = false) const;
     u32 unseen_classes_ = 0;
     bool in_constraint_ = false, shared_instance_ = false;
@@ -3340,6 +3354,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool read_reached(u32 read, bool exact) const;
     Vec<bool> ns_dup_syms_;
     bool ns_view_hides(u64 id) const;
+    bool fns_hidden(const Entry& e, u32 sym) const;
     bool anon_ns_unseen(u32 id) const;
     bool anon_ns_hides(u32 id) const {
         return id && nss_[id].header && nss_[id].sym == 0 && !foreign_pos() && !class_inst_depth_ && !(fn_ && fn_->inst_depth)
@@ -3598,6 +3613,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     Func* nttp_default_func(Expr* e);
     Expr* nttp_default_overload(Expr* e, TemplateDef* td, const Vec<TArg>& given, usize i);
     Func* overload_for(Func* head, Type* fty);
+    Func* chain_overload(Func* head, Type* fty);
+    Func* sole_visible(Func* head);
     Expr* bind_fn_ref(Expr* e, Type* to);
     Func* fn_ref_conversion(Type* ct, Type* fty);
     UnorderedMap<Func*, Vec<TemplateDef*>> template_refs_;

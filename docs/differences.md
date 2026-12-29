@@ -36,6 +36,8 @@ does not support gives one error (the few noted below throw at run time instead)
 - C89 forms (implicit `int`, undeclared functions) are errors with every `-std`; GCC 14 accepts them with
   `-std=gnu89`.
 - Modules: only `import std;` and `import std.compat;`.
+- A `static` variable that a header defines and changes in a function of the same header is one variable for all C++
+  files of the program, not one for each file.
 - No decimal floats, nested functions, `.intel_syntax` or `ms_abi`.
 - No `ifunc`, `target` multiversioning, `weakref` or `#pragma weak`.
 - No Clang `ext_vector_type`; GCC's `vector_size` works.
