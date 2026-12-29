@@ -13,6 +13,7 @@ namespace {
 constexpr usize max_leaves = 64;
 
 bool assoc_vop(i64 enc) {
+    if constexpr (!target_has_x86_vector_ops) return false;
     if (enc & (vop_has_imm | vop_ext_form | vop_unary | vop_rev | vop_is4 | vop_xmm0 | vop_kmask | vop_kzero
                | vop_kdst | vop_ksrc | vop_dst_src | vop_er))
         return false;

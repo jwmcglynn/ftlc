@@ -583,6 +583,8 @@ Expr* Parser::vtmpl_object(Expr* e, SrcLoc loc) {
 Expr* Parser::construct(Type* cls, Expr* obj, Vec<Expr*>& args, SrcLoc loc, InitKind k) {
     if (view_on_) [[unlikely]]
         return construct_noted(cls, obj, args, loc, k);
+    if (target_is_a64 && args.size() == 1 && obj && cxx() && vec_converts(cls, args[0]->ty))
+        return copy_into(obj, reinterpret128(args[0], cls), loc, true);
     if (args.size() == 1 && obj && is_sf(cls) && args[0]->kind != ExprKind::InitList && !same_sf(args[0]->ty, cls)
         && (!args[0]->ty->is_struct() || is_sf(args[0]->ty)))
         return copy_into(obj, explicit_cast(args[0], cls), loc, true);

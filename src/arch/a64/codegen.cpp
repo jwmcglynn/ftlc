@@ -6,6 +6,7 @@
 #include "arch/a64/a64_asm.h"
 #include "arch/a64/neon_form.h"
 #include "backend/funcalloc.h"
+#include "ir/a64_vops.h"
 #include "ir/cfg.h"
 #include "ir/passes.h"
 #include "ir/util.h"
@@ -69,15 +70,18 @@ i32 next_arg(bool fp, u32 (&n)[3]) { return n[fp] < 8 ? i32(n[fp]++) : -1 - i32(
 // The base of the frame in a function that calls alloca, which moves the stack pointer.
 constexpr u32 frame_base_reg = 19;
 
+// The first of the four registers that LD4 and ST4 use; the other three are scratch registers anyway.
+constexpr u32 list_reg = 28;
+
 enum class LinkReg : u8 { Reserved, CallerSaved, Preserved };
-const RegisterFile& a64_register_file(LinkReg lr, bool fp_free, bool frame_base) {
-    static const auto make = [](LinkReg link, bool frame_reg, bool frame_base = false) {
+const RegisterFile& a64_register_file(LinkReg lr, bool fp_free, bool frame_base, bool lists) {
+    static const auto make = [](LinkReg link, bool frame_reg, bool frame_base = false, bool lists = false) {
         RegisterFile f;
         f.order[RegisterFile::Int] = {9, 10, 11, 12, 13, 14, 8, 7, 6, 5, 4, 3, 2, 1, 0};
         if (link == LinkReg::CallerSaved) f.order[RegisterFile::Int].push_back(LR);
         for (i8 r = i8(frame_base_reg + frame_base); r <= 28 + frame_reg; ++r) f.order[RegisterFile::Int].push_back(r);
         if (link == LinkReg::Preserved) f.order[RegisterFile::Int].push_back(LR);
-        for (i8 r = 16; r <= 28; ++r) f.order[RegisterFile::Float].push_back(i8(V + r));
+        for (i8 r = 16; r <= i8(list_reg - lists); ++r) f.order[RegisterFile::Float].push_back(i8(V + r));
         for (i8 r = 7; r >= 0; --r) f.order[RegisterFile::Float].push_back(i8(V + r));
         for (i8 r = 8; r <= 15; ++r) f.order[RegisterFile::Float].push_back(i8(V + r));
         f.vector = ~RegMask{0} << V;
@@ -93,11 +97,15 @@ const RegisterFile& a64_register_file(LinkReg lr, bool fp_free, bool frame_base)
     static const RegisterFile files[2][3] = {
         {make(LinkReg::Reserved, false), make(LinkReg::CallerSaved, false), make(LinkReg::Preserved, false)},
         {make(LinkReg::Reserved, true), make(LinkReg::CallerSaved, true), make(LinkReg::Preserved, true)}};
-    if (!frame_base) return files[fp_free][u8(lr)];
-    static const RegisterFile with_base[2][3] = {
-        {make(LinkReg::Reserved, false, true), make(LinkReg::CallerSaved, false, true), make(LinkReg::Preserved, false, true)},
-        {make(LinkReg::Reserved, true, true), make(LinkReg::CallerSaved, true, true), make(LinkReg::Preserved, true, true)}};
-    return with_base[fp_free][u8(lr)];
+    if (!frame_base && !lists) return files[fp_free][u8(lr)];
+    static const auto three = [](LinkReg link, bool frame_reg) {
+        return Array<RegisterFile, 3>{make(link, frame_reg, true, false), make(link, frame_reg, false, true),
+                                      make(link, frame_reg, true, true)};
+    };
+    static const Array<RegisterFile, 3> special[2][3] = {
+        {three(LinkReg::Reserved, false), three(LinkReg::CallerSaved, false), three(LinkReg::Preserved, false)},
+        {three(LinkReg::Reserved, true), three(LinkReg::CallerSaved, true), three(LinkReg::Preserved, true)}};
+    return special[fp_free][u8(lr)][frame_base + 2 * lists - 1];
 }
 
 enum class Fold : u8 { None, Remat, Fused, Address, Index, Operand, Page, Low };
@@ -112,8 +120,10 @@ class FuncGen : public FuncAlloc<FuncGen> {
     FuncGen(Function& f, const Module& m, FuncCode& out, bool optimized, bool keep_fp, bool long_branches, bool short_tests)
         : FuncAlloc(f, false), mod_(m), out_(out), a_(out.a), optimized_(optimized), long_(long_branches), tests_(short_tests),
           bare_(optimized && !keep_fp) {
-        for (const Inst* i : insts_of(f))
+        for (const Inst* i : insts_of(f)) {
             if (is_asm(i, AsmOp::StackAlloc)) base_ = frame_base_reg;
+            lists_ |= i->op == Op::VMem && !is_prefetch(i) && (i->imm & neon_list) && neon_count(i->imm) == 4;
+        }
     }
 
     bool out_of_range = false;
@@ -128,7 +138,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                                  : has_call_ || needs_record() ? LinkReg::CallerSaved
                                  : bare_                       ? LinkReg::Preserved
                                                                : LinkReg::Reserved,
-                                 bare_, stack_alloc());
+                                 bare_, stack_alloc(), lists_);
         analyze();
         allocate();
         if (opt_) promote_spilled_uses();
@@ -168,6 +178,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     i64 spill_off_ = 0, slot_ = 8;
     u64 upper_ = 0, lower_ = 0, out_area_ = 0;
     u32 base_ = SP;
+    bool lists_ = false;
     bool stack_alloc() const { return base_ != SP; }
     u32 align_ = 16;
     bool frame_ = false, record_ = true;
@@ -236,6 +247,10 @@ class FuncGen : public FuncAlloc<FuncGen> {
     void def_hints(Inst* i, LiveInterval& iv, Block*, usize) {
         if ((i->op == Op::Copy || i->op == Op::Trunc || i->op == Op::ZExt) && !folded(i->ops[0]->id))
             iv.add_hint(i->ops[0]->id);
+        if (i->op == Op::Neon && (i->imm & (neon_tied | neon_low)) && !folded(i->ops[0]->id)) iv.add_hint(i->ops[0]->id);
+        if (i->op == Op::VMem && !is_prefetch(i) && !(i->imm & neon_list) && i->ops.size() == 2 && i->ty != Ty::None
+            && !folded(i->ops[1]->id))
+            iv.add_hint(i->ops[1]->id);
         if (calls(i)) iv.fixed_hint = i8(in_v(i->ty) ? V : 0);
         if ((i->op == Op::VToInt || i->op == Op::Splat) && in_v(i->ty) && in_v(i->ops[0]->ty) && !folded(i->ops[0]->id))
             iv.add_hint(i->ops[0]->id);
@@ -1967,6 +1982,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             mem_access(is_vec_ty(v->ty) ? 4 : 3, 1, true, scratch, base_, slot_off(l));
             return scratch;
         }
+        if (is_vec_ty(v->ty) && v->op == Op::Const) return a_.ins(vmovi_zero(scratch)), scratch;
         if (v->op == Op::FConst) fp_const(v, scratch);
         else a_.ins(fmov_from_gpr(1, scratch, R(v, S2)));
         return scratch;
@@ -3359,6 +3375,11 @@ class FuncGen : public FuncAlloc<FuncGen> {
     void inst(Inst* i) {
         if (calls(i)) lse_held_ = false;
         if (i == paired_ || post_[i->id]) return;
+        if (i->op == Op::Neon) {
+            if (live(i)) neon(i);
+            return;
+        }
+        if (i->op == Op::VMem && !is_prefetch(i)) return neon_memory(i);
         if (is_vec_ty(i->ty) && i->op != Op::Load && i->op != Op::Phi && i->op != Op::Arg && i->op != Op::Call && i->op != Op::CallHi) {
             if (live(i)) vector(i);
             return;
@@ -3432,6 +3453,72 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 return;
         }
         fatal("internal: a64: cannot generate code for '{}' (in {})", op_name(i->op), codegen_fn);
+    }
+    void neon(Inst* i) {
+        i64 enc = i->imm;
+        u32 w = u32(enc);
+        const auto& o = i->ops;
+        bool to_general = !in_v(i->ty);
+        auto reg = [&](usize k, u32 v, u32 g) { return in_v(o[k]->ty) ? F(o[k], v) : R(o[k], g); };
+        if (enc & neon_pair) {
+            for (u32 k = 0; k < 2; ++k)
+                if (u32 r = F(o[k], FS1 + k); r != FS1 + k) a_.ins(vmov(FS1 + k, r));
+            u32 d = D(i, FS0);
+            a_.ins(w | F(o[2], FS0) << 16 | FS1 << 5 | d);
+            return done(i, d);
+        }
+        if (enc & neon_tied) {
+            u32 rn = reg(1, FS1, S1), rm = o.size() > 2 ? F(o[2], FS2) : 0, d = D(i, FS0);
+            u32 t = (rn == d && in_v(o[1]->ty)) || (o.size() > 2 && rm == d) ? FS0 : d;
+            if (t != d && loc_of(o[0]) == i32(V + d)) t = d;
+            if (u32 r = F(o[0], t); r != t) a_.ins(vmov(t, r));
+            a_.ins(w | rm << 16 | rn << 5 | t);
+            if (t != d) a_.ins(vmov(d, t));
+            return done(i, d);
+        }
+        u32 d = D(i, to_general ? S0 : FS0), rn = reg(0, FS0, S0);
+        if (enc & neon_low) {
+            if (rn != d) a_.ins(vmov(d, rn));
+            return done(i, d);
+        }
+        a_.ins(w | (o.size() > 1 ? reg(1, FS1, S1) << 16 : 0) | rn << 5 | d);
+        done(i, d);
+    }
+    usize list_end_ = SIZE_MAX;
+    const Inst* list_of_ = nullptr;
+    void neon_memory(Inst* i) {
+        i64 enc = i->imm;
+        u32 w = u32(enc);
+        if ((enc & neon_list) && i->ty != Ty::None) {
+            // One instruction loads all results: they are taken from its registers one after the other.
+            if (!live(i)) return;
+            u32 first = 32 - neon_count(enc), r = first + u32(enc >> neon_index_shift & 3);
+            constexpr i64 rest = ~(i64{3} << neon_index_shift);
+            if (list_end_ != a_.pos() || !list_of_ || list_of_->block != i->block || list_of_->ops[0] != i->ops[0]
+                || (list_of_->imm & rest) != (enc & rest))
+                a_.ins(w | Rn(i->ops[0], S1) << 5 | first);
+            if (i32 l = loc_[i->id]; l >= V) a_.ins(vmov(u32(l - V), r));
+            else done(i, r);
+            list_of_ = i, list_end_ = a_.pos();
+            return;
+        }
+        if (i->ty != Ty::None) {
+            if (!live(i)) return;
+            u32 d = D(i, FS0);
+            if (i->ops.size() > 1)
+                if (u32 r = F(i->ops[1], d); r != d) a_.ins(vmov(d, r));
+            a_.ins(w | Rn(i->ops[0], S1) << 5 | d);
+            return done(i, d);
+        }
+        u32 rt = 0;
+        if (enc & neon_list) {
+            rt = 32 - neon_count(enc);
+            for (u32 k = 0; k < neon_count(enc); ++k)
+                if (u32 r = F(i->ops[k + 1], rt + k); r != rt + k) a_.ins(vmov(rt + k, r));
+        } else {
+            rt = F(i->ops[1], FS0);
+        }
+        a_.ins(w | Rn(i->ops[0], S1) << 5 | rt);
     }
     static u32 splat_movi(const Inst* i, u32 rd) {
         const Inst* c = i->ops[0];
@@ -3864,7 +3951,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     }
     void fp_const(const Inst* v, u32 d) {
         bool dbl = v->ty != Ty::F32;
-        u64 bits = fp_bits(v->fimm, !dbl);
+        u64 bits = v->op == Op::FConst ? fp_bits(v->fimm, !dbl) : 0;  // A Const: an undefined value
         if (!bits) return a_.ins(fmov_from_gpr(1, d, ZR));
         if (i32 k = fp_imm8(bits, dbl); k >= 0) return a_.ins(fmov_imm(dbl, d, u32(k)));
         a_.mov_imm(dbl, S1, bits);
@@ -3872,7 +3959,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     }
     void value(Inst* i) {
         if (skip_[i->id] != Fold::None || !live(i)) return;
-        if (i->op == Op::FConst) {
+        if (is_fp(i->ty)) {
             u32 d = D(i, FS0);
             fp_const(i, d);
             return done(i, d);

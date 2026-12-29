@@ -83,7 +83,7 @@ inline bool is_pure(Op op) {
     b(Op::FGe) | b(Op::SExt) | b(Op::ZExt) | b(Op::Trunc) | b(Op::SExt8) | b(Op::ZExt8) | b(Op::SExt16) | \
     b(Op::ZExt16) | b(Op::SIToF) | b(Op::UIToF) | b(Op::FToSI) | b(Op::FRound32) | b(Op::FExt) | \
     b(Op::FTrunc) | b(Op::Bitcast) | b(Op::GlobalAddr) | b(Op::StrAddr) | b(Op::Const) | b(Op::FConst) | \
-    b(Op::Select) | b(Op::Splat) | b(Op::VOp) | b(Op::VConst) | b(Op::VToInt) | b(Op::GOp) | b(Op::Ovf))
+    b(Op::Select) | b(Op::Splat) | b(Op::VOp) | b(Op::Neon) | b(Op::VConst) | b(Op::VToInt) | b(Op::GOp) | b(Op::Ovf))
     return op_in(op, FTL_PURE(op_bit_lo), FTL_PURE(op_bit_hi));
 #undef FTL_PURE
 }

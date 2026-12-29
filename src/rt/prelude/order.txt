@@ -40,6 +40,7 @@ block.hpp macos
 cmath.hpp
 intrinsics.hpp
 posix.hpp
+neon.hpp
 alloc_containers.hpp
 alloc_nodes.hpp
 regex_wide.hpp

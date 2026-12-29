@@ -1224,6 +1224,20 @@ struct RawLexer {
             define_line(at, "pthread_cleanup_pop(x) __ftl_cleanup_pop(&__ftl_cu,x); }");
             return;
         }
+        if (h == "arm_neon.h" && target_is_a64) {
+            // The names of the program's global namespace: std::float32_t and std::float64_t are other types, and a
+            // declaration of the program hides them without a conflict.
+            Token x = at;
+            for (const char* w : {"typedef", "float", "float32_t", "", "typedef", "double", "float64_t", ""}) {
+                // intern_name, because this can run on a part of the source, which has its own table of names.
+                u32 sym = *w ? intern_name(w) : 0;
+                x.kind = !*w ? Tok::Semi : sym < first_ident_id ? static_cast<Tok>(kw_base + sym) : Tok::Ident;
+                x.sym = x.kind == Tok::Ident ? sym : 0;
+                toks.push_back(x);
+                x.line_start = false, x.space = true;
+            }
+            return;
+        }
         StringView math = "M_E M_LOG2E M_LOG10E M_LN2 M_LN10 M_PI M_PI_2 M_PI_4 M_1_PI M_2_PI M_2_SQRTPI M_SQRT2 M_SQRT1_2"
                           " isnan isinf isfinite isnormal signbit fpclassify isgreater isgreaterequal isless"
                           " islessequal islessgreater isunordered";

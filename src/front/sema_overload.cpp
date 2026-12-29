@@ -1504,6 +1504,11 @@ ConvSeq Parser::conv_seq(Func* f, Type* p, Expr* a, bool is_this, bool std_only,
     if (f && f->runtime && uat->is_class() && uat->sd->user_class && is_str_view(unref(p)) && !string_like_base(uat)
         && (f->inst_of ? f->inst_of->name : f->name) == interner().intern("operator<<"))
         return bad;
+    if (target_is_a64 && uat->is_struct() && is_vec(uat) && cxx() && vec_converts(unref(p), uat)) {
+        if (p->kind == TypeKind::Ref && !p->copy_in && !p->rref && !((p->pcv | p->base->cv) & Type::cv_const)) return bad;
+        s.rank = s.second = ConvSeq::Conversion, s.to = unref(p), s.arg_rvalue = true;
+        return s;
+    }
     bool verifying = exchange(verifying_unrelated_, false);
     if (!verifying && unrelated_classes(p, a, std_only)) {
         if (verify_memos()) [[unlikely]] {

@@ -626,10 +626,11 @@ Expr* Parser::finish_cond(Expr* c, Expr* a, Expr* b, const CondSyntax& syntax) {
         x = conversion_call(m, x, x->loc);
         if (folded) y = use_var(y->var, y->loc);
     };
-    if (cxx() && (a->ty->is_class() || b->ty->is_class()) && !same_type(a->ty, b->ty)) {
+    if (cxx() && (a->ty->is_class() || b->ty->is_class()) && !same_type(a->ty, b->ty) && !vec_converts(a->ty, b->ty)) {
         ref_conv(a, b);
         if (b->ty->is_class() && !same_type(a->ty, b->ty)) ref_conv(b, a);
     }
+    if (target_is_a64 && !is_vec(c->ty) && vec_converts(a->ty, b->ty)) b = reinterpret128(b, Types::unqual(a->ty));
     if (cxx() && is_cxx_gvec(c->ty)) {
         bool va = is_cxx_gvec(a->ty), vb = is_cxx_gvec(b->ty);
         return lib_call(va && vb ? "__ftl_gvsel" : va ? "__ftl_gvsel_vs" : vb ? "__ftl_gvsel_sv" : "__ftl_gvsel_ss",
