@@ -8,6 +8,9 @@
 #include <sys/syscall.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
 #include <unistd.h>
 
 #include <cstdio>
@@ -534,6 +537,14 @@ inline int stats_or_clear_command(const Config& c, StringView what, StringView u
 
 namespace Ftl::Run {
 
+// ftlc switched huge pages off for itself. The programs that it starts would inherit that.
+inline bool huge_pages_off = false;
+inline void restore_huge_pages() {
+#if defined(__linux__)
+    if (huge_pages_off) prctl(PR_SET_THP_DISABLE, 0L, 0L, 0L, 0L);
+#endif
+}
+
 inline pid_t fork_child() {
     std::fflush(nullptr);
 #if defined(__ftl_windows__)
@@ -575,6 +586,7 @@ inline int spawn(
         if (out_fd >= 0) dup2(out_fd, 1);
         if (err_fd >= 0) dup2(err_fd, 2);
         if (timeout) alarm(timeout);
+        restore_huge_pages();
         execvp(path ? path : av[0], av.data());
         _exit(127);
     }
