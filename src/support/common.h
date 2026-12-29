@@ -49,6 +49,7 @@ enum class AsmOp : u8 {
     AtomicXor,     ThreadPtr,     ReturnAddr,    X87,           Fenv,          AtomicNand,
     NakedBlob,     Blob,          AtomicCas16,   ConstantP,     AsmImpossible, AsmStmt,
     Trap,          Isb,           Nop,           A64Word,       ClearCache,
+    StackAlloc,
 };
 [[nodiscard]] constexpr bool asm_op_is_x86_only(AsmOp k) {
     switch (k) {
