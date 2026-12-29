@@ -8382,6 +8382,10 @@ void generate(Function* f, const Module& m, const CodegenOptions& opts, FuncCode
             out.a.byte(b);
         return;
     }
+    if (f->is_runtime && f->name == "__ftl_null_call" && !target_os_windows) {
+        for (u8 b : {0x31, 0xC0, 0xFF, 0xE0}) out.a.byte(b);
+        return;
+    }
     if (f->is_runtime && f->name == "__ftl_vdso_call") {
         out.a.byte(0xFF), out.a.byte(0xE2);
         return;

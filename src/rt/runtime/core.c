@@ -189,6 +189,9 @@ typedef int memory_order;
 #endif
 
 __thread int errno;
+// The backends for Linux and macOS replace the body with a jump to address 0, so that a call through a null function
+// pointer faults there, as it does with other compilers.
+__attribute__((noinline, cold, noreturn)) void __ftl_null_call(void) { __builtin_trap(); }
 __attribute__((noinline, noreturn)) void __ftl_out_of_memory(void) {
   __builtin_syscall(__FTL_NR_write, 2, (long)"ftlc runtime: out of memory\n", 28);
   __builtin_syscall(__FTL_NR_exit_group, 134);

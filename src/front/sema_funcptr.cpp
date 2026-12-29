@@ -1894,6 +1894,13 @@ bool Parser::build_fn_dispatchers() {
         bool wide = (open || (data_other && info.fty->variadic)) && !info.noproto && !info.wrapper && !(open ? fp_wide_fns_ : fp_data_fns_).empty()
             && fp_words(info.fty);
         auto no_function = [&](Stmt* to) {
+            if (!info.wrapper) {
+                Stmt* null = mk_stmt(StmtKind::If, loc);
+                null->expr = bin(ExprKind::Eq, int_type, cast(var_node(fn_->params[d->fp_id], long_type, loc), long_type),
+                                 int_lit(0, long_type, loc));
+                null->body = expr_stmt(call_func(runtime_func("__ftl_null_call"), {}, loc), loc);
+                to->list().push_back(null);
+            }
             if (raw_fn && !wide) return returned(to, fp_raw_call(raw_fn, fn_, info.fty->base, loc));
             if (wide) {
                 if (raw_fn) to->list().push_back(fp_raw_test(raw_fn, fn_, info.fty->base, loc));
