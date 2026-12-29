@@ -97,6 +97,20 @@ struct WpArgs {
     bool source_dep_target = false;
 };
 
+// `path` relative to the current directory if it lies below it, also when it is spelled through a symbolic link. A path
+// that is relative already stays: what it points to may lie elsewhere, as in a build system's sandbox.
+String path_from_here(const String& path) {
+    static const String cwd = Ftl::current_dir();
+    if (path.empty() || path[0] != '/' || cwd.size() < 2) return path;
+    for (const String& p : {path, canonical_path(path)})
+        if (p.starts_with(cwd) && (p.size() == cwd.size() || p[cwd.size()] == '/')) {
+            usize k = cwd.size();
+            while (k < p.size() && p[k] == '/') ++k;
+            return k < p.size() ? p.substr(k) : ".";
+        }
+    return path;
+}
+
 void response_args(const char* a, Vec<char*>& out, int depth) {
     String text;
     if (a[0] == '@' && a[1] && depth >= 16) Ftl::fatal("too many nested @-files (a loop?): '%s'", a + 1);
@@ -238,6 +252,7 @@ struct Options {
     Vec<String> quote_dirs, system_dirs, after_dirs;
     String predefs;
     Vec<Pair<String, String>> macro_prefix_map;
+    String debug_dir;
     u64 isa = 0;
     u64 max_memory = 0;
     i64 c_stdc_version = 202311;
@@ -254,6 +269,7 @@ struct Options {
     u32 system_from = 0;
     bool explicit_static = false;
     bool no_glibc_bridge = false;
+    bool relative_paths = false;
     bool level_default = false;
     bool level_given = false;
     bool deps_only = false;
@@ -854,6 +870,7 @@ bool takes_value(StringView a) {
     return a == "-o" || a == "-x" || a == "-I" || a == "-j" || a == "-l" || a == "-L" || a == "-MF" || a == "-MT" || a == "-MQ"
         || a == "-isystem" || a == "-iquote" || a == "-idirafter" || a == "-D" || a == "-U" || a == "-include"
         || a == "--color" || a == "--colour" || a == "-Xlinker" || a == "-Xassembler" || a == "--param"
+        || a == "-fdebug-compilation-dir"
         || a == "--pgo-train" || a == "--embed-directory"
         || (Ftl::target_os_macos && (a == "-arch" || a == "-isysroot"));
 }
@@ -1079,7 +1096,12 @@ Options parse_args(int argc, char** argv) {
             if (!*n || !std::all_of(n, n + std::strlen(n), [](char ch) { return ch >= '0' && ch <= '9'; }))
                 option_error("'%s': expected a number of errors", a.c_str());
             Ftl::diag_set_error_limit(std::atoi(n));
-        } else if (a.starts_with("-fmacro-prefix-map=") || a.starts_with("-ffile-prefix-map=")) {
+        } else if (a.starts_with("-ffile-compilation-dir=")) {
+            if (a.substr(a.find('=') + 1) != ".") option_error("'%s': only '.' is supported", a.c_str());
+            o.relative_paths = true, o.debug_dir = ".";
+        } else if (a.starts_with("-fdebug-compilation-dir=")) o.debug_dir = a.substr(a.find('=') + 1);
+        else if (a == "-fdebug-compilation-dir" && i + 1 < argc) o.debug_dir = argv[++i];
+        else if (a.starts_with("-fmacro-prefix-map=") || a.starts_with("-ffile-prefix-map=")) {
             String m = a.substr(a.find('=') + 1);
             usize eq = m.find('=');
             if (eq == String::npos) option_error("'%s': expected OLD=NEW", a.c_str());
@@ -1415,6 +1437,18 @@ Options parse_args(int argc, char** argv) {
                                 + (o.pie ? std::format("#define __pie__ {0}\n#define __PIE__ {0}\n", int(o.pie)) : ""));
     if (o.link.unsigned_char != !Ftl::arch_info.char_signed)
         o.predefs = (o.link.unsigned_char ? "#define __CHAR_UNSIGNED__ 1\n" : "#undef __CHAR_UNSIGNED__\n") + o.predefs;
+    if (o.relative_paths) {
+        for (Vec<String>* dirs : {&o.include_dirs, &embed_dirs})
+            for (String& d : *dirs) d = path_from_here(d);
+        // "./": a file of the current directory, not one to look for in the include directories
+        const String key = "#include \"/";
+        for (usize at = 0; (at = o.predefs.find(key, at)) != String::npos; ++at) {
+            usize from = at + key.size() - 1, to = o.predefs.find("\"\n", from);
+            if (to == String::npos || (at && o.predefs[at - 1] != '\n')) continue;
+            if (String rel = path_from_here(o.predefs.substr(from, to - from)); rel[0] != '/')
+                o.predefs.replace(from, to - from, "./" + rel);
+        }
+    }
     return o;
 }
 
@@ -1925,6 +1959,7 @@ struct Unit {
     u64 isa = 0;
     i64 c_stdc_version = 202311;
     Vec<Pair<String, String>> macro_prefix_map;
+    String debug_dir;
     Vec<String> headers;
     String defs, undefs;
     u32 quote_count = 0;
@@ -2126,6 +2161,12 @@ String asm_preprocess(const Options& opt, const char* path, StringView text, boo
 #endif
 }
 
+// How an object names a file for the later link: by its real path, or with -ffile-compilation-dir=. relative to the
+// current directory, so that the object is the same in every directory and the link may run in another one.
+String recorded_path(const Options& opt, const String& path) {
+    return opt.relative_paths ? path_from_here(path) : canonical_path(path);
+}
+
 String absolute_spelling(const String& p) {
     if (p.empty() || p[0] == '/') return p;
     String cwd = Ftl::current_dir();
@@ -2135,13 +2176,14 @@ Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* d
     Unit u;
     StringView in(path);
     u.no_warnings = Ftl::diag_no_warnings();
-    u.path = canonical_path(path);
-    u.shown = std::strcmp(path, "-") == 0 ? "<stdin>" : path;
+    u.path = recorded_path(opt, path);
+    u.shown = std::strcmp(path, "-") == 0 ? "<stdin>" : opt.relative_paths ? u.path : path;
     u.src = read_source(path);
     u.predefs = opt.predefs;
     if (dirs) u.include_dirs = *dirs;
     else
-        for (const String& d : opt.include_dirs) u.include_dirs.push_back(absolute_spelling(d));
+        for (const String& d : opt.include_dirs)
+            u.include_dirs.push_back(opt.relative_paths ? recorded_path(opt, d) : absolute_spelling(d));
     u.quote_count = opt.quote_count, u.after_count = opt.after_count;
     Options::Lang lang = input_lang(opt, in, k);
     u.cxx = lang == Options::Lang::Cxx;
@@ -2151,6 +2193,7 @@ Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* d
     if (opt.strict_ansi & (u.cxx ? 2 : 1)) u.predefs.insert(0, "#define __STRICT_ANSI__ 1\n");
     u.c_stdc_version = opt.c_stdc_version, u.c_before_c23 = opt.c_before_c23, u.gnu89_inline = opt.gnu89_inline;
     u.x87_long_double = i8(opt.x87_long_double), u.zmm = opt.zmm, u.macro_prefix_map = opt.macro_prefix_map;
+    u.debug_dir = opt.debug_dir;
     u.strict_std = opt.strict_std;
     u.cxx26 = opt.cxx26, u.contracts = u.cxx ? opt.contracts : 0;
     u.opt_level = opt.opt_level;
@@ -2187,6 +2230,7 @@ String serialize_unit(const Unit& u) {
     put_field(out, "mode", std::to_string(u.c_stdc_version) + " " + (u.c_before_c23 ? "1" : "0") + (u.gnu89_inline ? "1" : "0")
                                + std::to_string(u.x87_long_double) + (u.zmm ? "1" : "0"));
     for (const auto& [from, to] : u.macro_prefix_map) put_field(out, "pmfrom", from), put_field(out, "pmto", to);
+    if (!u.debug_dir.empty()) put_field(out, "debugdir", u.debug_dir);
     if (u.quote_count) put_field(out, "quotedirs", std::to_string(u.quote_count));
     if (u.after_count) put_field(out, "afterdirs", std::to_string(u.after_count));
     put_field(out, "predefs", u.predefs);
@@ -2236,7 +2280,8 @@ bool deserialize_unit(StringView in, Unit& u) {
             if (std::strlen(end) == 5)
                 u.c_before_c23 = end[1] == '1', u.gnu89_inline = end[2] == '1',
                 u.x87_long_double = i8(end[3] - '0'), u.zmm = end[4] == '1';
-        } else if (key == "pmfrom") u.macro_prefix_map.push_back({std::move(v), ""});
+        } else if (key == "debugdir") u.debug_dir = std::move(v);
+        else if (key == "pmfrom") u.macro_prefix_map.push_back({std::move(v), ""});
         else if (key == "pmto" && !u.macro_prefix_map.empty()) u.macro_prefix_map.back().second = std::move(v);
         else if (key == "quotedirs") u.quote_count = u32(std::atoi(v.c_str()));
         else if (key == "afterdirs") u.after_count = u32(std::atoi(v.c_str()));
@@ -2481,18 +2526,24 @@ String take_forced_includes(String& predefs) {
     predefs = std::move(rest);
     return forced;
 }
-void resolve_forced(String& forced, IncludeFiles& inc, bool cxx) {
+void resolve_forced(String& forced, IncludeFiles& inc, bool cxx, bool relative) {
     for (usize q = 0; (q = forced.find('"', q)) != String::npos;) {
         usize e = forced.find('"', ++q);
-        String name = forced.substr(q, e - q), found = inc.resolve_include(name, false, "");
-        struct stat st;
+        String name = forced.substr(q, e - q), found;
+        auto is_file = [](const String& f) {
+            struct stat st;
+            return stat(f.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+        };
+        if (relative && name.starts_with("./") && is_file(name)) found = name.substr(2);
+        else found = inc.resolve_include(name, false, "");
         if (found.empty() && Ftl::builtin_header(name, cxx)) {
             q = forced.find('\n', e) + 1;
             continue;
         }
-        if (found.empty() || stat(found.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+        if (found.empty() || !is_file(found))
             Ftl::fatal("-include: '%s' file not found", name.c_str());
-        found = canonical_path(found);
+        found = relative ? path_from_here(found) : canonical_path(found);
+        if (found[0] != '/') found.insert(0, 1, from_current_dir);
         forced.replace(q, e - q, found);
         q = forced.find('\n', q) + 1;
     }
@@ -2513,7 +2564,7 @@ bool pull_units(const Vec<Unit>& units, IncludePlan& plan, Vec<u8>& main_lines) 
         if (s == plan.searches.size()) plan.searches.push_back(std::move(search)), plan.search_cxx.push_back(u.cxx);
         String forced = take_forced_includes(own[k]);
         IncludeFiles inc{u.include_dirs, u.quote_count, u.after_count};
-        resolve_forced(forced, inc, u.cxx);
+        resolve_forced(forced, inc, u.cxx, u.path[0] != '/');
         own[k] += forced;
         String target = isa_predefs(pragma_target_isa(u.src, u.isa, u.scan.pragmas));
         auto t = std::ranges::find(targets, target);
@@ -3110,6 +3161,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                 Ftl::fatal("'%s' and '%s' disagree on -fgnu89-inline: FTLC links all C units with one inline rule",
                            name(u), name(*first_c));
             unit_langs.push_back(u.cxx), unit_common.push_back(u.link.common), unit_contracts.push_back(u.contracts);
+            if (opt.debug_dir.empty()) opt.debug_dir = u.debug_dir;
             cxx |= u.cxx;
             if (!opt.level_given) opt.opt_level = max(opt.opt_level, u.opt_level);
             u.scan = scan_text(u.src, false);
@@ -3178,7 +3230,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         if (macros) opt.predefs = all_intrinsic_macros() + opt.predefs;
         deferred = macros;
         String forced = take_forced_includes(opt.predefs);
-        resolve_forced(forced, inc, cxx);
+        resolve_forced(forced, inc, cxx, opt.relative_paths);
         const bool expand = !opt.predefs.empty() || !opt.include_dirs.empty() || has_quoted_include(body, offsets)
             || !forced.empty();
         forced.insert(0, opt.predefs);
@@ -3213,6 +3265,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Ftl::fcommon = opt.link.common, Ftl::unit_common = unit_common.empty() ? nullptr : &unit_common;
     Ftl::unit_contracts = unit_contracts.empty() ? nullptr : &unit_contracts;
     Ftl::macro_prefix_map = opt.macro_prefix_map;
+    Ftl::debug_dir = opt.debug_dir;
     if (!Ftl::target_is_x64 && x87_long_double) Ftl::fatal("-fx87-long-double: the x87 80-bit type exists on x86-64 only");
 
     LexResult lx;
@@ -3416,7 +3469,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                 if (struct stat st; seen.insert(h).second && stat(h.c_str(), &st) == 0
                     && S_ISREG(st.st_mode)) {
                     std::snprintf(hex, sizeof hex, "%016llx ", static_cast<unsigned long long>(Ftl::fnv1a(read_file(h.c_str()))));
-                    u.headers.push_back(hex + canonical_path(h));
+                    u.headers.push_back(hex + recorded_path(opt, h));
                 }
         link_summary(prog, cxx, u);
         String obj = Ftl::Backend::object_file(serialize_unit(u));
@@ -3796,7 +3849,13 @@ bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache:
         else if (!a.starts_with("-o") && !a.starts_with(link_want_flag)) p.field(a);
         if (a.starts_with("-m") && a.ends_with("=native")) h.add_u64(isa_native()), p.add_u64(isa_native());
     }
+    if (opt.relative_paths) {
+        // These were resolved before the cache records what it looks up, and a symbolic link may point elsewhere now.
+        for (const String& d : opt.include_dirs) h.field(d);
         h.field(std::to_string(opt.after_count));
+        h.field(opt.predefs);
+    }
+    for (const String& d : embed_dirs) h.field(d);
     if (const char* sde = std::getenv("SOURCE_DATE_EPOCH")) h.field("SOURCE_DATE_EPOCH"), h.field(sde);
     key = h.finish();
     pack = p.finish();
