@@ -8,6 +8,7 @@
 
 #include "driver/include_report.cpp"
 #include "front/libimage.h"
+#include "support/carried.h"
 #include "support/parallel.h"
 #include "support/scan.h"
 #include "support/track.h"
@@ -122,6 +123,12 @@ bool read_whole(const char* path, char* to, usize n) {
 }
 
 StringView read_included_file(const char* path, String& owned) {
+    if (const Ftl::Carried::File* f = Ftl::Carried::find(path)) {
+        // Includes are read before their conditions are known, so this one may be in a group that is skipped.
+        if (!f->text_known) return owned = "#error '" + String(path) + "' is not in the objects: no compile included it\n";
+        usize b = bom_size(f->text.data(), f->text.size());
+        return StringView(f->text).substr(b);
+    }
     StringView got;
     if (read_small_file(path, [&](usize n) {
             char* buf = static_cast<char*>(Ftl::arena().alloc(n, 1));
@@ -141,6 +148,8 @@ StringView read_included(const char* path, String& owned) {
 }
 
 String canonical_path(const String& path) {
+    if (const Ftl::Carried::File* f = Ftl::Carried::find(path)) return f->id;
+    if (Ftl::Carried::only) return Ftl::Carried::normal(path);
     String s = Ftl::real_path(path.c_str());
     if (s.empty()) {
         Ftl::Track::canon(path, "-");
@@ -151,10 +160,13 @@ String canonical_path(const String& path) {
 }
 
 String file_id(const String& path, usize* size = nullptr, int at = -1, const char* rel = nullptr) {
+    if (const Ftl::Carried::File* f = Ftl::Carried::find(path)) return f->id;
+    if (Ftl::Carried::only) return "";
     Ftl::Track::probe(path);
     struct stat st;
     if (at == -2 || (at >= 0 ? fstatat(at, rel, &st, 0) : stat(path.c_str(), &st)) != 0 || S_ISDIR(st.st_mode))
         return "";
+    if (Ftl::Carried::existing) Ftl::Carried::existing->push_back(path);
     if (size && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size < (i64{1} << 31)) *size = usize(st.st_size);
     return std::to_string(st.st_dev) + ':' + std::to_string(st.st_ino);
 }
@@ -219,7 +231,7 @@ struct IncludeFiles {
         if (n[0] == from_current_dir) return exists(n.substr(1)) ? n.substr(1) : "";
         if (!angle && from < 0)
             if (String path = dir + n; exists(path)) return path;
-        bool skip = dirs.size() > 1 && !Ftl::Track::on();
+        bool skip = dirs.size() > 1 && !Ftl::Track::on() && !Ftl::Carried::only;
         for (usize k = max(usize(max(from, 0)), angle ? quote_dirs : 0); k < dirs.size(); ++k)
             if (String path = dirs[k] + "/" + n; !(skip && absent(k, n)) && !id_of(path, k, n.c_str()).empty()) {
                 if (k >= dirs.size() - after_dirs && Ftl::builtin_header(name, true, true)) return "";

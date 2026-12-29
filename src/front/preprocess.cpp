@@ -8,6 +8,7 @@
 #include "front/intarith.h"
 #include "front/lexer_raw.cpp"
 #include "front/ast.h"
+#include "support/carried.h"
 
 namespace Ftl {
 inline int binary_precedence(Tok k, ExprKind& op) {
@@ -3345,7 +3346,8 @@ struct Preprocessor {
         }
         String bytes;
         struct stat st;
-        bool found = stat(path.c_str(), &st) == 0;
+        const Carried::File* carried = Carried::find(path);
+        bool found = !carried && !Carried::only && stat(path.c_str(), &st) == 0;
         if (found && S_ISDIR(st.st_mode)) found = false;
         else if (found && !S_ISREG(st.st_mode) && !S_ISCHR(st.st_mode))
             fatal(loc, "cannot #embed '{}': not a regular file", path);
@@ -3362,6 +3364,8 @@ struct Preprocessor {
                 bytes.append(buf, n);
             std::fclose(f);
             Track::read(path, bytes);
+        } else if (carried && carried->text_known) {
+            bytes = carried->text;
         } else {
             fatal(loc, "'{}' file not found", path);
         }
