@@ -278,7 +278,7 @@ struct StructDef {
     u64 lib_base_at = UINT64_MAX;
     u64 base_bits = 0;
     u32 body_begin = 0, body_end = 0;
-    u32 def_pos = 0, def_unit = 0;
+    u32 def_pos = 0, def_unit = 0, seen_unit = 0;
     u32 field_pack = 0, field_pack_n = 0;
     struct SpecialMembers {
         u8 deleted = 0, constraint = 0;

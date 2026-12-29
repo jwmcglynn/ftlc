@@ -1661,6 +1661,38 @@ bool Parser::view_hides(const void* p, bool enums, bool exact) const {
     return true;
 }
 
+// Notes another definition of the class, equal to its first one, at the current position.
+void Parser::class_copy(StructDef* sd) {
+    if (!tu_main_lines_ || !parse_setup.unit_reads || !parse_setup.line_reads) return;
+    class_copies_[sd].push_back({u32(tu_count_), read_of_line(peek().loc().line)});
+    sd->seen_unit = u32(tu_count_ + 1);
+}
+
+// Whether only files that this file does not include define the class: it is an incomplete type in a constraint here.
+bool Parser::class_unseen(Type* t) {
+    StructDef* sd = t->is_struct() ? t->sd : nullptr;
+    if (!in_constraint_ || !sd || !sd->complete || !sd->name || !tu_main_lines_ || !parse_setup.unit_reads
+        || sd->def_pos < user_start_ || sd->def_unit == tu_count_ || sd->seen_unit == tu_count_ + 1
+        || constraint_from_ < tu_start_ || class_inst_depth_ || (fn_ && fn_->inst_depth) || in_runtime() || !cxx()
+        || tu_count_ >= parse_setup.unit_reads->size())
+        return false;
+    if (sd->outer && sd->outer->is_struct() && sd->outer->sd && sd->def_pos > sd->outer->sd->def_pos) {
+        usize body = sd->outer->sd->def_pos;
+        while (body < sd->def_pos && toks_[body].kind != Tok::LBrace) ++body;
+        if (body < sd->def_pos && sd->def_pos < closer(body)) return class_unseen(sd->outer);
+    }
+    const Vec<u32>& reads = (*parse_setup.unit_reads)[tu_count_];
+    u32 read = read_of_line(toks_[sd->def_pos].loc().line);
+    bool seen = read && reads_have(reads, read);
+    if (auto it = class_copies_.find(sd); !seen && it != class_copies_.end())
+        seen = any_of(it->second, [&](const Pair<u32, u32>& c) {
+            return c.first == tu_count_ || (c.second && reads_have(reads, c.second));
+        });
+    if (seen) return sd->seen_unit = u32(tu_count_ + 1), false;
+    ++unseen_classes_;
+    return true;
+}
+
 bool Parser::fn_name_hidden(u32 sym, const Entry& x) const {
     if (x.rt || x.member || (x.kind != EntryKind::Func && x.kind != EntryKind::Template) || foreign_pos() || class_inst_depth_
         || (fn_ && fn_->inst_depth) || program_end_ || in_runtime() || !cxx() || tu_count_ >= parse_setup.unit_reads->size())
