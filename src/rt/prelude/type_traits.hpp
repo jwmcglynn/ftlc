@@ -1521,6 +1521,13 @@ template <class P, class S = unsigned long> struct allocation_result {
   P ptr;
   S count;
 };
+// The element size for the runtime calls that allocate, see __FTL_ESZ, and the release of a block of elements.
+template <class T> inline constexpr long __ftl_esz =
+    (long)sizeof(T) | (__builtin_ftl_own_new() && alignof(T) > 16 ? (long)alignof(T) << 40 : 0);
+template <class T> void __ftl_vfree(T* p) {
+  if constexpr (alignof(T) > 16) __builtin_ftl_own_new() ? __ftl_cxx_free_aligned((void*)p, alignof(T)) : ::free((void*)p);
+  else __builtin_ftl_own_new() ? __ftl_user_delete((void*)p) : ::free((void*)p);
+}
 template <class T> struct allocator {
   using __ftl_lazy_members = void;
   using value_type = T;
@@ -1581,8 +1588,8 @@ template <class T> struct __ftl_vec_members {
   template <class It> requires __ftl_iter_arg<It> void assign(It f, It l) { __ftl_vec_assign(*(vector<T>*)this, f, l); }
   void assign(initializer_list<T> il) { __ftl_vec_assign(*(vector<T>*)this, il.begin(), il.end()); }
   static T* __block(long n) {
-    if constexpr (alignof(T) > 16) return (T*)__ftl_alloc_aligned(alignof(T), n * sizeof(T));
-    else return (T*)malloc(n * sizeof(T));
+    if constexpr (alignof(T) > 16) return (T*)(__builtin_ftl_own_new() ? __ftl_cxx_aligned(alignof(T), n * sizeof(T)) : __ftl_alloc_aligned(alignof(T), n * sizeof(T)));
+    else return (T*)(__builtin_ftl_own_new() ? (char*)__ftl_user_new(n * sizeof(T)) : (char*)malloc(n * sizeof(T)));
   }
   static T* __realloc(T* s, long n, T* d, bool release = true, T* x = nullptr, long k = 0) {
     if constexpr (is_nothrow_move_constructible_v<T>) {
@@ -1599,19 +1606,19 @@ template <class T> struct __ftl_vec_members {
       } catch (...) {
         __ftl_destroy_fwd(d, i);
         __ftl_destroy_fwd(x, k);
-        ::free(d);
+        __ftl_vfree(d);
         throw;
       }
       for (long j = 0; j < n; j++) s[j].~T();
     }
-    if (release) ::free(s);
+    if (release) __ftl_vfree(s);
     return d;
   }
   void reserve(unsigned long n) {
     if (n > max_size()) throw length_error("vector::reserve");
     if ((long)n > __cap && n > (1UL << 30) / sizeof(T)) __ftl_alloc_guard((long)n, (long)sizeof(T));
     if constexpr (is_trivially_relocatable_v<T>) {
-      if ((long)n > __cap) __ftl_vec_set_capacity((__ftl_vec*)this, (long)n, (long)sizeof(T));
+      if ((long)n > __cap) __ftl_vec_set_capacity((__ftl_vec*)this, (long)n, __ftl_esz<T>);
     } else if ((long)n > __cap) {
       __p = __realloc(__p, __n, __block((long)n));
       __cap = (long)n;
@@ -1658,7 +1665,7 @@ template <class T> struct __ftl_vec_members {
     return __put(pos - __p, c);
   }
   T* __put(long at, T& c) {
-    T* s = (T*)__ftl_vec_insert_gap((__ftl_vec*)this, at, 1, (long)sizeof(T));
+    T* s = (T*)__ftl_vec_insert_gap((__ftl_vec*)this, at, 1, __ftl_esz<T>);
     if constexpr (is_class_v<T> && is_trivially_copyable_v<T>) __builtin_memcpy((void*)s, (const void*)&c, sizeof(T));
     else ::new ((void*)s) T(static_cast<T&&>(c));
     return s;
@@ -1676,7 +1683,7 @@ template <class T> struct __ftl_vec_members {
           try {
             __make<true>(d + at, (long)n, &x);
           } catch (...) {
-            ::free(d);
+            __ftl_vfree(d);
             throw;
           }
         }
@@ -1689,11 +1696,11 @@ template <class T> struct __ftl_vec_members {
         } catch (...) {
           for (long j = 0; j < i; j++) d[j < at ? j : j + (long)n].~T();
           __ftl_destroy_fwd(d + at, (long)n);
-          ::free(d);
+          __ftl_vfree(d);
           throw;
         }
         __ftl_destroy_fwd(__p, __n);
-        ::free(__p);
+        __ftl_vfree(__p);
         __p = d;
         __n += (long)n;
         __cap = len;
@@ -1755,7 +1762,7 @@ template <class T> struct __ftl_vec_members {
           try {
             __make<Fill>(d + o, n - o, x);
           } catch (...) {
-            ::free(d);
+            __ftl_vfree(d);
             throw;
           }
         }
@@ -1769,18 +1776,18 @@ template <class T> struct __ftl_vec_members {
       if (n < o) __ftl_destroy_nx(__p + n, o - n);
     if constexpr (Fill) {
       if (n > o && n <= __cap) {
-        __ftl_vec_resize_uninit((__ftl_vec*)this, n, (long)sizeof(T));
+        __ftl_vec_resize_uninit((__ftl_vec*)this, n, __ftl_esz<T>);
         __make_at<true>(o, n, x);
         return;
       }
       if (n > o) {
         T c(*x);
-        __ftl_vec_resize_uninit((__ftl_vec*)this, n, (long)sizeof(T));
+        __ftl_vec_resize_uninit((__ftl_vec*)this, n, __ftl_esz<T>);
         __make_at<true>(o, n, &c);
         return;
       }
     }
-    __ftl_vec_resize((__ftl_vec*)this, n, (long)sizeof(T));
+    __ftl_vec_resize((__ftl_vec*)this, n, __ftl_esz<T>);
     if constexpr (!Fill && !is_trivially_default_constructible_v<T> && !__ftl_zero_default_v<T>)
       __make_at<false>(o, n, nullptr);
   }
@@ -1832,21 +1839,21 @@ template <class T> struct __ftl_vec_members {
         if (__n == __cap && __n) {
           alignas(T) unsigned char t[sizeof(T)];
           ::new ((void*)t) T(static_cast<A&&>(a)...);
-          T* s = (T*)__ftl_vec_push_slot((__ftl_vec*)this, (long)sizeof(T));
+          T* s = (T*)__ftl_vec_push_slot((__ftl_vec*)this, __ftl_esz<T>);
           __builtin_memcpy((void*)s, (const void*)t, sizeof(T));
           return *s;
         }
-      T* s = (T*)__ftl_vec_push_slot((__ftl_vec*)this, (long)sizeof(T));
+      T* s = (T*)__ftl_vec_push_slot((__ftl_vec*)this, __ftl_esz<T>);
       --__n;
       ::new ((void*)s) T(static_cast<A&&>(a)...);
       ++__n;
       return *s;
     } else {
       char* np;
-      T* s = (T*)__ftl_vecx_slot((__ftl_vec*)this, (long)sizeof(T), &np);
+      T* s = (T*)__ftl_vecx_slot((__ftl_vec*)this, __ftl_esz<T>, &np);
       ::new ((void*)s) T(static_cast<A&&>(a)...);
       if (np) __realloc(__p, __n, (T*)np, false, s, 1);
-      __ftl_vecx_finish((__ftl_vec*)this, np);
+      __ftl_vecx_finish((__ftl_vec*)this, np, __ftl_esz<T>);
       return *s;
     }
   }

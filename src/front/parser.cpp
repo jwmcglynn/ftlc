@@ -5,9 +5,69 @@
 
 namespace Ftl {
 
+// The bodies of library functions depend on whether the program replaces operator new, so this looks at the tokens before
+// anything is parsed: a definition at namespace scope of 'operator new(T)' and one of 'operator delete(T)'.
+void Parser::find_own_new() {
+    static const u32 sym_new = interner().intern("new"), sym_delete = interner().intern("delete");
+    int found = 0;
+    for (usize k = user_start_; k + 2 < toks_.size(); ++k) {
+        if (toks_[k].kind != Tok::Ident || toks_[k].sym != S_operator || toks_[k + 1].kind != Tok::Ident) continue;
+        bool is_new = toks_[k + 1].sym == sym_new;
+        if ((!is_new && toks_[k + 1].sym != sym_delete) || toks_[k + 2].kind != Tok::LParen) continue;
+        if (is_new ? toks_[k - 1].kind != Tok::Star : toks_[k - 1].kind != Tok::KwVoid) continue;
+        int params = 1, nest = 0;
+        usize j = k + 2;
+        for (; toks_[j].kind != Tok::Eof; ++j) {
+            Tok t = toks_[j].kind;
+            nest += t == Tok::LParen, nest -= t == Tok::RParen;
+            if (!nest) break;
+            params += t == Tok::Comma && nest == 1;
+        }
+        bool aligned = false;
+        for (usize i = k; i < j; ++i)
+            aligned |= toks_[i].kind == Tok::Ident && interner().name(toks_[i].sym) == "align_val_t";
+        while (toks_[j].kind != Tok::Eof && toks_[j].kind != Tok::LBrace && toks_[j].kind != Tok::Semi) ++j;
+        if (toks_[j].kind != Tok::LBrace) continue;
+        int depth = 0;
+        for (usize i = k; i-- > user_start_ && depth <= 0;) {
+            if (toks_[i].kind == Tok::RBrace) --depth;
+            else if (toks_[i].kind == Tok::LBrace) {
+                bool linkage = toks_[i - 1].kind == Tok::StrLit && toks_[i - 2].kind == Tok::KwExtern;
+                if (!linkage && ++depth > 0) break;
+            }
+        }
+        if (depth > 0) continue;
+        if (params == 1) found |= is_new ? 1 : 2;
+        else if (params == 2 && aligned) found |= is_new ? 4 : 8;
+    }
+    if ((found & 3) == 3) own_new_ = (found & 12) == 12 ? 3 : 1, alloc_ops_ = true;
+}
+
+void Parser::link_own_new() {
+    if (!own_new_) return;
+    auto pick = [&](const char* op, usize n) -> Func* {
+        u32 sym = interner().intern(op);
+        for (Func* f : prog_.funcs)
+            if (f->name == sym && !f->runtime && !f->cls && f->body && f->ty->params.size() == n
+                && (n == 1 || f->ty->params[1]->is_enum))
+                return f;
+        return nullptr;
+    };
+    auto to = [&](const char* rt_name, Func* f) {
+        if (Func* r = runtime_func(rt_name); r && f && r != f) r->link = f, f->referenced = true;
+    };
+    to("__ftl_user_new", pick("operator new", 1));
+    to("__ftl_user_delete", pick("operator delete", 1));
+    if (own_new_ & 2) {
+        to("__ftl_user_new_aligned", pick("operator new", 2));
+        to("__ftl_user_delete_aligned", pick("operator delete", 2));
+    }
+}
+
 Program Parser::run() {
     if (has_exc_) init_exceptions();
     install_diag_context();
+    if (cxx() || unit_langs_) find_own_new();
     while (peek().kind != Tok::Eof) {
         if (tu_main_lines_) {
             if (peek().kind == Tok::Ident && peek().sym == sym_tu_end_) {
@@ -45,6 +105,7 @@ Program Parser::run() {
             && ((symbol && unit_langs_ && (af->c_linkage == 1) != (tf->c_linkage == 1)) || !alias_thunk(af, tf)))
             af->link = tf;
     };
+    link_own_new();
     unit_weak_end();
     facts_of_defining_unit();
     for (auto [af, tf] : alias_to_) {
@@ -80,12 +141,15 @@ Program Parser::run() {
                 while (r->link) r = r->link;
                 if (!r->body) f->link = nullptr, r->link = f;
             }
+    // With a replaced operator new, nodes and vectors already get their memory from that one, and sizes carry alignments.
     if (user_malloc_ && runtime_func("__ftl_um_all"))
         for (auto [from, to] : {Pair<const char*, const char*>{"alloc", "alloc"}, {"node_take", "alloc"},
                  {"node_alloc", "alloc"}, {"node_free", "node_free"}, {"", "calloc"}, {"alloc_exc", "alloc_exc"},
                  {"alloc_aligned", "alloc_aligned"}, {"aligned", "aligned"}, {"vec_set_capacity", "vec_set_capacity"},
                  {"vec_set_capacity_slow", "vec_set_capacity"}, {"str_usable_for", "str_usable_for"}})
-            if (String um = String("__ftl_um_all").substr(0, 9);
+            if (StringView f(from); own_new_ && (f.starts_with("node_") || f.starts_with("vec_") || f.starts_with("str_")))
+                continue;
+            else if (String um = String("__ftl_um_all").substr(0, 9);
                 Func* r = runtime_func(*from ? um.substr(0, 6) + from : String(to)))
                 if (!r->link && !r->user_def) r->link = rt(um + to);
     if (!asm_files_.empty()) define_asm_functions();

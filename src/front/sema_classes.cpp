@@ -7082,7 +7082,7 @@ Expr* Parser::destroy_any(Expr* obj) {
         Override no_check(no_exc_check_, true);
         return guarded(
             bin(ExprKind::Ne, cmp_type(), member(obj, vec_off(HookId::vec_data), long_type), int_lit(0, long_type)),
-            rt_call(HookId::rt_vec_free, {cast(addr_of(obj), ptr(void_type))}, obj->loc)
+            vec_free(addr_of(obj), et, obj->loc)
         );
     }
     Func* f = nullptr;
@@ -7111,7 +7111,7 @@ Expr* Parser::destroy_any(Expr* obj) {
     );
     Override no_check(no_exc_check_, true);
     return comma(
-        comma(set, elems), rt_call(HookId::rt_vec_free, {cast(var_ref(pv, obj->loc), ptr(void_type))}, obj->loc)
+        comma(set, elems), vec_free(var_ref(pv, obj->loc), et, obj->loc)
     );
 }
 

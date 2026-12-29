@@ -1793,10 +1793,11 @@ Expr* Parser::unary_full() {
                 bool is_new = is_ident(S_new, 1);
                 pos_ += 2;
                 static const u32 set_new = interner().intern("__ftl_opnew"), set_delete = interner().intern("__ftl_opdel");
-                if (const Entry* e = in_runtime() || is(Tok::LParen) ? nullptr : lookup(is_new ? set_new : set_delete);
+                if (const Entry* e = own_new_ || in_runtime() || is(Tok::LParen) ? nullptr : lookup(is_new ? set_new : set_delete);
                     e && e->kind == EntryKind::Func)
                     return postfix(fn_ref(static_cast<Func*>(e->p), loc));
-                Func* f = rt(is_new ? "__ftl_operator_new" : "__ftl_operator_delete");
+                Func* f = own_new_ ? rt(is_new ? "__ftl_user_new" : "__ftl_user_delete")
+                                   : rt(is_new ? "__ftl_operator_new" : "__ftl_operator_delete");
                 if (!is_new) f->is_noexcept = f->ty->nx = true;
                 return postfix(fn_ref(f, loc));
             }

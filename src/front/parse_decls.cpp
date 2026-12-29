@@ -9015,7 +9015,14 @@ Expr* Parser::user_alloc(Type* t, const char* op, Vec<Expr*> args, SrcLoc loc, b
                 return true;
         return false;
     });
-    if (cands.empty()) return nullptr;
+    if (cands.empty()) {
+        // The replacement is in a file that has not been read yet; link_own_new connects these to it.
+        bool plain = own_new_ && !(t && t->align > 16) && (args.size() == 1 || (op[9] == 'd' && args[1]->ty->is_integer()
+                                                                               && !args[1]->ty->is_enum));
+        if (!plain || !own_ops_.empty()) return nullptr;
+        return op[9] == 'n' ? rt_call("__ftl_user_new", {cast(rvalue(args[0]), ulong_type)}, loc)
+                            : rt_call("__ftl_user_delete", {cast(rvalue(args[0]), ptr(void_type))}, loc);
+    }
     Func* f = pick_overload(cands, args, loc, nullptr, sym);
     if (f) last_user_alloc_ = f;
     if (f && op[9] == 'n') check_func_access(t, f, loc);
@@ -9023,7 +9030,7 @@ Expr* Parser::user_alloc(Type* t, const char* op, Vec<Expr*> args, SrcLoc loc, b
 }
 
 void Parser::predeclare_alloc_ops() {
-    if (alloc_scan_done_ || alloc_ops_ || !cxx() || in_runtime() || !fn_) return;
+    if (alloc_scan_done_ || (alloc_ops_ && !own_new_) || !cxx() || in_runtime() || !fn_) return;
     alloc_scan_done_ = true;
     if (!lx_.alloc_op && lx_.plugins_used.empty() && lx_.plugin_attrs.empty()) return;
     static const u32 sym_new = interner().intern("new"), sym_delete = interner().intern("delete");
@@ -9089,9 +9096,18 @@ void Parser::global_cands(u32 sym, Vec<Func*>& cands) {
                                                         : nullptr;
     for (; f; f = f->next_overload)
         if (!f->runtime) cands.push_back(f);
-    if (auto it = cands.empty() ? unit_hidden_funcs_.find(sym) : unit_hidden_funcs_.end(); it != unit_hidden_funcs_.end())
+    if (!cands.empty()) return;
+    if (auto it = unit_hidden_funcs_.find(sym); it != unit_hidden_funcs_.end())
         for (Func* g : it->second)
             if (!g->cls && g->ns == 0 && !g->runtime) cands.push_back(g);
+    if (!own_new_) return;
+    // A replacement counts in every file, also in those that do not declare it.
+    static const u32 ops[] = {interner().intern("operator new"), interner().intern("operator new[]"),
+                              interner().intern("operator delete"), interner().intern("operator delete[]")};
+    for (; own_ops_seen_ < prog_.funcs.size(); ++own_ops_seen_)
+        if (Func* g = prog_.funcs[own_ops_seen_]; !g->runtime && !g->cls && contains(ops, g->name)) own_ops_.push_back(g);
+    for (Func* g : own_ops_)
+        if (g->name == sym && !contains(cands, g)) cands.push_back(g);
 }
 
 Func* Parser::placement_delete(Type* t, bool global, Func* alloc, const char* op, const Vec<Expr*>& pargs) {
