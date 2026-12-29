@@ -36,6 +36,7 @@ coroutine.hpp
 filesystem.hpp
 c_headers.hpp
 apple.hpp macos
+block.hpp macos
 cmath.hpp
 intrinsics.hpp
 posix.hpp

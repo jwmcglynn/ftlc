@@ -4449,13 +4449,22 @@ bool emit_handwritten(Function* f, const Module& m, FuncCode& out) {
         if (!find_function(m, "__ftl_host_signal")
             || (threads && (!find_function(m, "__ftl_host_thread") || !find_function(m, "__ftl_thread_main"))))
             fatal("internal: a64: the optimizer dropped a function __ftl_host_entry calls");
+        Function* attach = find_function(m, "__ftl_host_attach");
         a.ins(cmp_imm(1, X0, 0));
         a.ins(adr(X0, 4 * 4));
-        a.ins(adr(1, 8 * 4));
+        a.ins(adr(1, (attach ? 13 : 8) * 4));
         a.ins(csel(1, X0, X0, 1, EQ));
         a.ins(ret());
         a.ins(ldstp(false, false, 3, FP, LR, SP, -16));
         a.ins(mov_sp(FP, SP));
+        if (attach) {
+            // The signal may arrive on a thread that the system made, where the handler has no thread-local storage yet.
+            a.ins(ldstp(false, false, 3, X0, 1, SP, -32));
+            a.ins(ldst_uimm(3, 0, false, 2, SP, 16));
+            emit_call(out, attach);
+            a.ins(ldst_uimm(3, 1, false, 2, SP, 16));
+            a.ins(ldstp(true, false, 1, X0, 1, SP, 32));
+        }
         emit_call(out, find_function(m, "__ftl_host_signal"));
         a.ins(ldstp(true, false, 1, FP, LR, SP, 16));
         a.ins(ret());
@@ -4507,6 +4516,58 @@ bool emit_handwritten(Function* f, const Module& m, FuncCode& out) {
                       0xAA0303E2u, 0xAA0403E3u, 0xAA0503E4u, 0xAA0603E5u, 0xAA0703E6u, 0xF9400BA7u, 0xD63F0200u, 0x910003BFu,
                       0xA8C17BFDu, 0xD65F03C0u, 0xD2800000u, 0x2F00E400u, 0xD65F03C0u})
             a.ins(w);
+        return true;
+    }
+    if (n == "__ftl_fnptr_raw_block") {
+        for (u32 w : {0xa9be7bfdu, 0x910003fdu, 0xf9000bf3u, 0xaa0103f3u, 0xaa0003f0u, 0xd37df04au,
+                      0x91003d4au, 0x927ced4au, 0xcb2a63ffu, 0x91022029u, 0xb40000a2u, 0xd1000442u,
+                      0xf862792bu, 0xf8227bebu, 0xb5ffffa2u, 0x6d448660u, 0x6d458e62u, 0x6d469664u,
+                      0x6d479e66u, 0xf9402268u, 0xa9431e66u, 0xa9421664u, 0xa9410e62u, 0xa9400660u,
+                      0xd63f0200u, 0xa9000660u, 0x6d048660u, 0x6d058e62u, 0x910003bfu, 0xf9400bf3u,
+                      0xa8c27bfdu, 0xd65f03c0u})
+            a.ins(w);
+        return true;
+    }
+    if (n == "__ftl_block_entry") {
+        // The addresses that the system calls for a block (invoke, copy, dispose): each keeps the argument registers in
+        // memory in the order of __ftl_fnptr_raw_block and takes the results from there.
+        Function *attach = find_function(m, "__ftl_host_attach"), *run = find_function(m, "__ftl_block_called");
+        if (!attach || !run) fatal("internal: a64: the optimizer dropped a function __ftl_block_entry calls");
+        for (u32 w : {0xaa0003e3u, 0x100000e0u, 0x10000361u, 0x100005e2u, 0xf100047fu, 0x9a81b000u, 0x9a80c040u, 0xd65f03c0u})
+            a.ins(w);
+        for (u32 which = 0; which < 3; ++which) {
+            for (u32 w : {0xa9b67bfdu, 0x910003fdu, 0xa90107e0u, 0xa9020fe2u, 0xa90317e4u, 0xa9041fe6u, 0xa9057fe8u,
+                          0x6d0587e0u, 0x6d068fe2u, 0x6d0797e4u, 0x6d089fe6u})
+                a.ins(w);
+            emit_call(out, attach);
+            for (u32 w : {0x910043e0u, 0x910283e1u, 0xd2800002u | which << 5}) a.ins(w);
+            emit_call(out, run);
+            for (u32 w : {0xa94107e0u, 0x6d4587e0u, 0x6d468fe2u, 0xa8ca7bfdu, 0xd65f03c0u}) a.ins(w);
+        }
+        return true;
+    }
+    if (n == "__ftl_native_entry") {
+        // Returns the address of what follows, where the entries of the program's functions lead with their own address
+        // in x16. It keeps the registers in memory and takes the results as __ftl_block_entry does.
+        Function *attach = find_function(m, "__ftl_host_attach"), *run = find_function(m, "__ftl_native_called");
+        if (!attach || !run) fatal("internal: a64: the optimizer dropped a function __ftl_native_entry calls");
+        for (u32 w : {0x10000040u, 0xd65f03c0u, 0xa9b67bfdu, 0x910003fdu, 0xa90107e0u, 0xa9020fe2u, 0xa90317e4u, 0xa9041fe6u,
+                      0xa9057fe8u, 0x6d0587e0u, 0x6d068fe2u, 0x6d0797e4u, 0x6d089fe6u, 0xf9004ff0u})
+            a.ins(w);
+        emit_call(out, attach);
+        for (u32 w : {0x910043e0u, 0x910283e1u, 0xf9404fe2u}) a.ins(w);
+        emit_call(out, run);
+        for (u32 w : {0xa94107e0u, 0x6d4587e0u, 0x6d468fe2u, 0xa8ca7bfdu, 0xd65f03c0u}) a.ins(w);
+        return true;
+    }
+    if (n == "__ftl_host_exit_entry") {
+        a.ins(adr(X0, 2 * 4));
+        a.ins(ret());
+        a.ins(ldstp(false, false, 3, FP, LR, SP, -16));
+        a.ins(mov_sp(FP, SP));
+        if (Function* g = find_function(m, "__ftl_host_detach")) emit_call(out, g);
+        a.ins(ldstp(true, false, 1, FP, LR, SP, 16));
+        a.ins(ret());
         return true;
     }
     if (n == "__ftl_glibc_bridge_call") {

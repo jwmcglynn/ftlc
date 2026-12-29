@@ -34,7 +34,8 @@ This compiles and runs it; an unchanged file is not compiled again. A file whose
 
 - `ftlc` optimizes by default (as `-O3`). Use `-O0` (or `-g` alone) for a debug build.
 - The output is a static executable with FTLC's C and C++ libraries built in. FTLC does not link prebuilt
-  libraries: compile a dependency from its sources on the same command line (`-lm` and `-lpthread` need nothing).
+  libraries, except `.dylib` files and frameworks on macOS: compile a dependency from its sources on the same
+  command line (`-lm` and `-lpthread` need nothing).
 - On x86-64 the programs it builds target Haswell (2013) by default: add `-march=x86-64` to run them on any
   x86-64 CPU.
 - FTLC can be extended: a [plugin](plugins.md) turns a data file, a query or a small language into C++ while

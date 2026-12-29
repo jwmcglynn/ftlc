@@ -5,6 +5,7 @@
 #include <bit>
 
 #include "support/common.h"
+#include "support/libraries.h"
 #include "arch/x64/isa_bits.h"
 
 namespace Ftl::IR {
@@ -846,6 +847,11 @@ struct Global {
         i64 addend = 0;
     };
     Vec<Reloc> relocs;
+    struct Bind {
+        u32 offset, import;
+        i64 addend = 0;
+    };
+    Vec<Bind> binds;  // where dyld writes the address of a symbol of a shared library
 };
 
 struct FunctionSizes {
@@ -893,6 +899,10 @@ struct Module {
     UnorderedMap<const Function*, Pair<String, String>> host_imports;
     Vec<Pair<Function*, String>> host_exports;
     Vec<Pair<Function*, Function*>> callbacks;
+    const LinkLibraries* libraries = nullptr;
+    Vec<ImportedSymbol> imports;
+    UnorderedMap<const Function*, u32> library_calls;
+    usize native_entries = 0;
     i64 fn_ids = 0;
     Vec<i32> const_pool;
     UnorderedMap<u64, Vec<i32>> const_pool_index;

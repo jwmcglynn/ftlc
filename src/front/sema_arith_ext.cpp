@@ -1153,7 +1153,7 @@ Expr* Parser::cast_full(Expr* e, Type* to, bool expl) {
                     deleted_call(d, e->loc);
                 }
         Expr* a = func_address(f, e->loc);
-        if (a->kind == ExprKind::Int && a->ty != to) a->ty = to;
+        if ((a->kind == ExprKind::Int || a->kind == ExprKind::Cast) && a->ty != to) a->ty = to;
         return a;
     }
     if (cxx() && e->ty->is_class() && to->is_class() && e->ty->sd != to->sd

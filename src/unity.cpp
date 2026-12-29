@@ -30,6 +30,7 @@
 #include "front/sema_partial_order.cpp"
 #include "front/sema_lambdas.cpp"
 #include "front/sema_funcptr.cpp"
+#include "front/sema_libraries.cpp"
 #include "front/sema_exceptions.cpp"
 #include "front/sema_contracts.cpp"
 #include "front/sema_consteval.cpp"
@@ -130,6 +131,9 @@
 #include "driver/include_report.cpp"
 #include "driver/facts.cpp"
 #include "front/include_expand.cpp"
+#if defined(FTL_OS_MACOS)
+#include "os/macos/dylib.cpp"
+#endif
 #include "front/intrinsic_macros.cpp"
 #include "driver/asm_listing.cpp"
 #include "front/preprocessed_text.cpp"

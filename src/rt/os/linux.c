@@ -194,9 +194,22 @@ int __ftl_gettid(void) {
 }
 int __ftl_live_threads = 1;
 __thread void (*__ftl_exit_notes_run)(void);
+#if defined(__APPLE__)
+void __ftl_host_leave(void* r);
 void __ftl_host_join(struct __ftl_thread* t);
+// The start and the end of a thread that the system made, without the stack and the join of one made here
+void __ftl_thread_adopt(struct __ftl_thread* t) {
+  __ftl_self_thread = t;
+  __ftl_tid = (int)__builtin_syscall(__FTL_NR_gettid);
+  __ftl_tls_init();
+  if (__FTL_LOADP(&__ftl_dead_owners)) __ftl_me_get();
+}
+#endif
 void __ftl_thread_exit(void* r) {
   struct __ftl_thread* t = __ftl_self_thread;
+#if defined(__APPLE__)
+  if (t && !t->fn) __ftl_host_leave(r);
+#endif
   __FTL_HANDLE(t)->result = r;
   __ftl_tls_fini();
   __ftl_tls_dtors();
