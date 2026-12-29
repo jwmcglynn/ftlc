@@ -205,7 +205,7 @@ String info_section(const LinkImage& img, u64 text, Files& files, const IR::Modu
     cstr(o, "FTLC");
     put_le<u16>(o, img.cxx ? 0x0004 : 0x000c);
     cstr(o, img.input ? img.input : "");
-    String cwd = current_dir();
+    String cwd = debug_dir.empty() ? current_dir() : debug_dir;
     cstr(o, cwd.empty() ? "." : StringView(cwd));
     put_le<u64>(o, text);
     put_le<u64>(o, img.code_size);
