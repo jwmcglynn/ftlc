@@ -1748,10 +1748,10 @@ classify:
         Type* callee = at->kind == TypeKind::Ptr ? at->base : is_function_wrapper(at) ? at->base : nullptr;
         if (callee && !wrapper_callable(callee, q->base->base, at->mem_of ? at : nullptr)) return bad;
         auto converts = [&](auto& self, const StructDef* sd) -> bool {
-            if (any_of(sd->methods, [](const Func* f) {
+            if (any_of(sd->methods, [&](const Func* f) {
                     Type* r = conversion_fn(f) ? unref(f->ty->base) : nullptr;
-                    return r && (r->is_class() || r->kind == TypeKind::Func
-                                 || (r->kind == TypeKind::Ptr && r->base->kind == TypeKind::Func));
+                    Type* fn = !r ? nullptr : r->kind == TypeKind::Ptr ? r->base : r;
+                    return r && (r->is_class() || (fn->kind == TypeKind::Func && wrapper_callable(fn, q->base->base)));
                 })
                 || any_of(sd->member_templates, [](const TemplateDef* td) {
                        return interner().name(td->name).starts_with("operator ");
