@@ -6642,6 +6642,8 @@ usize Parser::defining_base(const TemplateDef* td) const {
 }
 
 Type* Parser::instantiate_class_new(TemplateDef* td, Vec<TArg>& args, String& key) {
+    Override shared_k(shared_instance_, true);
+    Override in_k(in_constraint_, false);
     Override no_lambda(lambda_auto_types_, nullptr);
     static const u32 make_seq_sym = interner().intern("__ftl_make_seq");
     if (td->runtime && args.size() == 2 && args[0].ty && !args[1].ty && td->name == make_seq_sym) {
@@ -9414,33 +9416,9 @@ int Parser::shape_concept(const ConceptDef* cd, const Vec<TArg>& args) {
     }
 }
 
-bool Parser::eval_concept(ConceptDef* cd, Vec<TArg> args) {
-    if (!cd) return true;
+bool Parser::concept_holds(ConceptDef* cd, const Vec<TArg>& args) {
     TemplateDef* td = cd->td;
-    collapse_pack(td, args);
-    InstHit& hit = inst_hit(concept_hits_, inst_hash(td, args));
-    if (hit.td == td && same_inst_args(hit.args, args)) return hit.b;
-    String key = std::to_string(reinterpret_cast<uintptr_t>(td)) + ":" + targ_key(args);
-    auto [c, fresh] = concept_cache_.try_emplace(std::move(key), 2);
-    if (!fresh) {
-        if (c->second == 2 && !td->runtime) {
-            if (sfinae_) sfinae_fail_ = true;
-            return false;
-        }
-        return c->second;
-    }
-    if (closure_concept(td, args) == 1) return c->second = 1, true;
-    int shape = shape_concept(cd, args);
-#ifdef SHAPE_VERIFY
-    if (shape >= 0) shape_seen++;
-#else
-    if (shape >= 0) return c->second = shape;
-#endif
-    ConceptDef* post = nullptr;
-    Type* tag = nullptr;
-    if (lib_redirects_) [[unlikely]] post = concept_redirect(td, cd, args, tag);
-    u8& slot = c->second;
-    bool r = softly([&] {
+    return softly([&] {
         push_floor_scope();
         Type* sv_cls = cur_class_;
         Var* sv_this = this_var_;
@@ -9460,6 +9438,46 @@ bool Parser::eval_concept(ConceptDef* cd, Vec<TArg> args) {
         pop_scope();
         return ok;
     });
+}
+
+bool Parser::eval_concept(ConceptDef* cd, Vec<TArg> args) {
+    if (!cd) return true;
+    TemplateDef* td = cd->td;
+    collapse_pack(td, args);
+    Override from(constraint_from_, in_constraint_ ? constraint_from_ : pos_);
+    Override in_k(in_constraint_, in_constraint_ || starts_constraint());
+    u32 unseen = unseen_classes_;
+    // An answer of another file does not count for a class that this file does not define.
+    bool here = any_of(args, [&](const TArg& a) { return a.ty && unseen_class_in(a.ty, 2); });
+    InstHit& hit = inst_hit(concept_hits_, inst_hash(td, args));
+    if (hit.td == td && same_inst_args(hit.args, args)) {
+        if (!here) return hit.b;
+        hit.td = nullptr;
+    }
+    String key = std::to_string(reinterpret_cast<uintptr_t>(td)) + ":" + targ_key(args);
+    if (here)
+        if (auto old = concept_cache_.find(key); old != concept_cache_.end() && old->second != 2) concept_cache_.erase(old);
+    auto [c, fresh] = concept_cache_.try_emplace(std::move(key), 2);
+    if (!fresh) {
+        if (c->second == 2 && !td->runtime) {
+            if (sfinae_) sfinae_fail_ = true;
+            return false;
+        }
+        return c->second;
+    }
+    if (closure_concept(td, args) == 1) return c->second = 1, true;
+    int shape = here ? -1 : shape_concept(cd, args);
+#ifdef SHAPE_VERIFY
+    if (shape >= 0) shape_seen++;
+#else
+    if (shape >= 0) return c->second = shape;
+#endif
+    ConceptDef* post = nullptr;
+    Type* tag = nullptr;
+    if (lib_redirects_) [[unlikely]] post = concept_redirect(td, cd, args, tag);
+    u8& slot = c->second;
+    const String& kept_key = c->first;
+    bool r = concept_holds(cd, args);
     if (post && r) [[unlikely]] {
         Vec<TArg> on{TArg{Types::unqual(args[0].ty->kind == TypeKind::Ref ? Types::pointee(args[0].ty) : args[0].ty)}};
         if (tag) on.push_back(TArg{tag});
@@ -9469,6 +9487,11 @@ bool Parser::eval_concept(ConceptDef* cd, Vec<TArg> args) {
 #ifdef SHAPE_VERIFY
     if (shape >= 0 && shape != r) { String m = "SHAPE " + String(interner().name(td->name)); for (auto& a : args) m += " " + Types::str(a.ty); m += r ? " =1\n" : " =0\n"; (void)!write(2, m.data(), m.size()); }
 #endif
+    if (unseen != unseen_classes_) {
+        // The answer holds in this file only.
+        concept_cache_.erase(String(kept_key));
+        return r;
+    }
     InstHit& h = inst_hit(concept_hits_, inst_hash(td, args));
     h.td = td, h.args = std::move(args), h.b = r;
     return r;
@@ -9549,6 +9572,8 @@ bool Parser::type_constraint(TArg first) {
 }
 
 Expr* Parser::requires_expr(SrcLoc loc) {
+    Override from(constraint_from_, in_constraint_ ? constraint_from_ : pos_);
+    Override in_k(in_constraint_, in_constraint_ || starts_constraint());
     next();
     push_scope();
     Func* sv_fn = fn_;
@@ -10267,6 +10292,18 @@ bool Parser::incomplete_class_in(const Type* t, int depth) {
     return false;
 }
 
+bool Parser::unseen_class_in(Type* t, int depth) {
+    while (t && (t->kind == TypeKind::Ptr || t->kind == TypeKind::Ref || t->kind == TypeKind::Array)) t = t->base;
+    if (t && t->kind == TypeKind::TParam && t->pack)
+        return any_of(t->params, [&](Type* el) { return unseen_class_in(el, depth); });
+    if (!t || !t->is_struct() || !t->sd) return false;
+    if (class_unseen(t)) return true;
+    if (depth > 0 && t->sd->tmpl)
+        for (const auto& [sym, a] : t->sd->bindings)
+            if (unseen_class_in(a.ty, depth - 1)) return true;
+    return false;
+}
+
 bool Parser::sat_memo_key(const Vec<TArg>& args, String& key) {
     for (const TArg& a : args)
         if (a.ty && (is_dependent(a.ty) || incomplete_class_in(a.ty, 2))) return false;
@@ -10293,7 +10330,10 @@ bool Parser::check_constraints_impl(TemplateDef* td, const Vec<TArg>& args, Dedu
     };
     Override pattern(in_pattern_, in_pattern_ && any_dependent(args));
     String key;
-    bool keep = sat_memo_key(args, key);
+    Override from(constraint_from_, in_constraint_ ? constraint_from_ : pos_);
+    Override in_k(in_constraint_, in_constraint_ || starts_constraint());
+    bool here = in_constraint_ && any_of(args, [&](const TArg& a) { return a.ty && unseen_class_in(a.ty, 2); });
+    bool keep = !here && sat_memo_key(args, key);
     if (keep)
         if (auto it = td->sat_memo.find(key); it != td->sat_memo.end()) {
             TemplateDef::SatMemo m = it->second;
@@ -10313,9 +10353,11 @@ bool Parser::check_constraints_impl(TemplateDef* td, const Vec<TArg>& args, Dedu
     Func* fn = fn_;
     usize locals_before = fn ? fn->locals.size() : 0;
     DeduceWhy w;
+    u32 unseen = unseen_classes_;
     bool ok = check_constraints_uncached(td, args, &w);
     TemplateDef::SatMemo m{ok, u8(w.kind), w.param, w.pos, w.a};
-    if (keep && access_asked_ == access_before && diag_errors() + diag_warnings() == diags_before
+    if (keep && unseen == unseen_classes_ && access_asked_ == access_before
+        && diag_errors() + diag_warnings() == diags_before
         && fn == fn_ && (fn ? fn->locals.size() : 0) == locals_before)
         td->sat_memo.emplace(std::move(key), m);
     replay(m);

@@ -1726,6 +1726,7 @@ Type* Parser::struct_spec() {
 #else
                 if (Type* same = in_main || tu_first_difference(prev->second.pos, pos_) == SIZE_MAX ? tu_same_class(key, name, loc) : nullptr) {
 #endif
+                    if (same->is_struct() && same->sd) class_copy(same->sd);
                     if (!slot && cxx()) declare(name, EntryKind::Type, same, 0, loc);
                     if (!slot && in_main) tu_tag(key, same, loc);
                     slot = same;
@@ -8322,6 +8323,7 @@ bool Parser::class_redefined(Type* st, SrcLoc loc) {
 #else
     } else if (in_body != SIZE_MAX) odr_differs(sd->def_pos, in_body, sd->name, loc);
 #endif
+    class_copy(sd);
     final_pending_ = false;
     skip_class_body();
     return true;

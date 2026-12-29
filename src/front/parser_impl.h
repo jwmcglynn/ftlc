@@ -2260,6 +2260,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     int closure_accepts(Type* callee, ListRef<Type*> args, bool pred);
     int shape_concept(const ConceptDef* cd, const Vec<TArg>& args);
     bool eval_concept(ConceptDef* cd, Vec<TArg> args);
+    bool concept_holds(ConceptDef* cd, const Vec<TArg>& args);
     bool concept_id_at(usize k);
     bool type_constraint(TArg first);
     Expr* requires_expr(SrcLoc loc);
@@ -3744,6 +3745,14 @@ class Parser : TokenCursor, ParseState, SoftState {
 #if !FTLC_CUDA
     bool unseen_exact(const void* p) const;
     bool view_hides(const void* p, bool enums = false, bool exact = false) const;
+    u32 unseen_classes_ = 0;
+    bool in_constraint_ = false, shared_instance_ = false;
+    usize constraint_from_ = 0;
+    UnorderedMap<const StructDef*, Vec<Pair<u32, u32>>> class_copies_;
+    void class_copy(StructDef* sd);
+    bool starts_constraint() const { return !shared_instance_ && !class_inst_depth_ && !(fn_ && fn_->inst_depth); }
+    bool class_unseen(Type* t);
+    bool unseen_class_in(Type* t, int depth);
     bool fn_hidden(Func* f) { return f->view_kept && fn_view_hides(f); }
 #endif
 #if FTLC_CUDA
