@@ -240,8 +240,16 @@ Expr* Parser::call(Func* f, Vec<Expr*> args, SrcLoc loc) {
     if (f == fn_) [[unlikely]]
         self_called_.push_back(f);
     if (exc_active_ && fn_ && !no_exc_check_ && !(f->strict_noexcept && !f->nx_defer && !has_coro_)
-        && !(decltype_depth_ && no_odr_use_fn_ == fn_))
-        e->b = exc_cleanup();
+        && !(decltype_depth_ && no_odr_use_fn_ == fn_)) {
+        if (f->runtime && !in_runtime() && !fn_->runtime && no_exceptions_here()) {
+            // An exception of the library ends the program here, as in a library built without exceptions.
+            no_exc_check_ = true;
+            e->b = call(rt(HookId::rt_uncaught), {}, loc);
+            no_exc_check_ = false;
+        } else {
+            e->b = exc_cleanup();
+        }
+    }
     const auto& ps = f->ty->params;
     bool written = !f->runtime && !library_instance(f), user = written && !f->cls && f->loc.line && !args.empty();
     for (usize i = 0; f->runtime && cxx() && i < args.size() && i < ps.size(); ++i)

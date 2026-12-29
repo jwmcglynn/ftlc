@@ -239,6 +239,7 @@ struct LinkFlags {
     bool hardened = false;
     bool common = false;
     bool frame_pointer = false;
+    bool no_exceptions = false;
     bool pie = false;
 };
 
@@ -836,7 +837,7 @@ constexpr AcceptedOption accepted_f_options[] = {
     {"-f[no-]fast-math"}, {"-f[no-]finite-math-only"}, {"-f[no-]signed-zeros"}, {"-f[no-]associative-math"},
     {"-f[no-]reciprocal-math"}, {"-f[no-]unsafe-math-optimizations"}, {"-f[no-]math-errno"}, {"-ffp-contract=*"},
     {"-f[no-]trapping-math"}, {"-fexcess-precision=*"},
-    {"-f[no-]exceptions"}, {"-f[no-]rtti"}, {"-f[no-]asynchronous-unwind-tables"}, {"-f[no-]unwind-tables"},
+    {"-f[no-]rtti"}, {"-f[no-]asynchronous-unwind-tables"}, {"-f[no-]unwind-tables"},
     {"-f[no-]threadsafe-statics"}, {"-fconcepts"}, {"-fcoroutines"}, {"-fno-short-enums"}, {"-fhosted"},
     {"-fcontracts-client-check=none"}, {"-fcontracts-definition-check=on"}, {"-f[no-]contract-checks-outlined"},
     {"-f[no-]contract-disable-optimized-checks"}, {"-f[no-]contracts-conservative-ipa"},
@@ -1087,7 +1088,7 @@ Options parse_args(int argc, char** argv) {
                  || f_switch("strict-overflow", o.link.wrapv, false) || f_switch("rounding-math", o.link.rounding_math)
                  || f_switch("unsigned-char", o.link.unsigned_char) || f_switch("signed-char", o.link.unsigned_char, false)
                  || f_switch("gnu89-inline", o.gnu89_inline)
-                 || f_switch("common", o.link.common)) {
+                 || f_switch("common", o.link.common) || f_switch("exceptions", o.link.no_exceptions, false)) {
         } else if (a == "-fstack-protector" || a == "-fstack-protector-strong" || a == "-fstack-protector-all"
                    || a == "-fno-stack-protector") {
             ssp_given = true;
@@ -1471,6 +1472,7 @@ Options parse_args(int argc, char** argv) {
                                 + (o.pie ? std::format("#define __pie__ {0}\n#define __PIE__ {0}\n", int(o.pie)) : ""));
     if (o.link.unsigned_char != !Ftl::arch_info.char_signed)
         o.predefs = (o.link.unsigned_char ? "#define __CHAR_UNSIGNED__ 1\n" : "#undef __CHAR_UNSIGNED__\n") + o.predefs;
+    if (o.link.no_exceptions) o.predefs.insert(0, "#undef __cpp_exceptions\n#undef __EXCEPTIONS\n");
     if (o.relative_paths) {
         for (Vec<String>* dirs : {&o.include_dirs, &embed_dirs})
             for (String& d : *dirs) d = path_from_here(d);
@@ -2025,7 +2027,7 @@ constexpr LinkFlagField link_flag_fields[] = {
     {"ssp", &LinkFlags::ssp, false},             {"sspstrong", &LinkFlags::ssp_strong, false},
     {"sspall", &LinkFlags::ssp_all, false},      {"hardened", &LinkFlags::hardened, false},
     {"common", &LinkFlags::common, false},       {"dlopen", &LinkFlags::dlopen, false},
-    {"fp", &LinkFlags::frame_pointer, false},
+    {"fp", &LinkFlags::frame_pointer, false},    {"noexc", &LinkFlags::no_exceptions, false},
 };
 
 void code_flags(const Options& opt) {
@@ -3244,7 +3246,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     bool cxx = false;
     bool mixed = false;
     bool deferred = false;
-    Vec<u8> unit_langs, unit_common, unit_contracts;
+    Vec<u8> unit_langs, unit_common, unit_contracts, unit_no_exceptions;
     String main_text;
     bool hygiene = false;
     bool every_header = false;
@@ -3282,6 +3284,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                 Ftl::fatal("'%s' and '%s' disagree on -fgnu89-inline: FTLC links all C units with one inline rule",
                            name(u), name(*first_c));
             unit_langs.push_back(u.cxx), unit_common.push_back(u.link.common), unit_contracts.push_back(u.contracts);
+            unit_no_exceptions.push_back(u.link.no_exceptions);
             if (opt.debug_dir.empty()) opt.debug_dir = u.debug_dir;
             cxx |= u.cxx;
             if (!opt.level_given) opt.opt_level = max(opt.opt_level, u.opt_level);
@@ -3385,6 +3388,9 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Ftl::gnu89_inline = opt.gnu89_inline;
     Ftl::fcommon = opt.link.common, Ftl::unit_common = unit_common.empty() ? nullptr : &unit_common;
     Ftl::unit_contracts = unit_contracts.empty() ? nullptr : &unit_contracts;
+    Ftl::no_exceptions = unit_no_exceptions.empty()
+        ? opt.link.no_exceptions : std::ranges::all_of(unit_no_exceptions, [](u8 n) { return n != 0; });
+    Ftl::unit_no_exceptions = unit_no_exceptions.empty() ? nullptr : &unit_no_exceptions;
     Ftl::macro_prefix_map = opt.macro_prefix_map;
     Ftl::debug_dir = opt.debug_dir;
     if (!Ftl::target_is_x64 && x87_long_double) Ftl::fatal("-fx87-long-double: the x87 80-bit type exists on x86-64 only");
