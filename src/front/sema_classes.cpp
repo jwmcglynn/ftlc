@@ -5421,7 +5421,7 @@ Expr* Parser::list_init(Type* cls, Expr* obj, Expr* list, SrcLoc loc, InitKind k
                          && !probe_convertible(a->is_lvalue() || a->kind == ExprKind::Str ? lvalue_of(a) : a->ty, et))
                     && !(a->kind == ExprKind::InitList && et->is_struct() && et->sd && !is_init_list(et) && !et->is_owning()
                          && !has_user_ctor(et) && !et->sd->polymorphic && !list_fits_aggregate(a, et))
-                    && !(a->kind == ExprKind::InitList && et->is_struct() && et->sd && et->sd->user_class
+                    && !(a->kind == ExprKind::InitList && et->is_struct() && et->sd && (et->sd->user_class || lib_tmpl(et, "pair"))
                          && !is_init_list(et) && has_user_ctor(et) && !list_converts(et, a));
                 if (viable && a->kind != ExprKind::InitList && a->kind != ExprKind::Desig
                     && (!et->is_class() || (cxx() && a->ty && et->is_struct() && et->sd
