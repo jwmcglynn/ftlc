@@ -398,6 +398,7 @@ Program Parser::run() {
         } else b->list() = {init, prog_.main->body};
         prog_.main->body = b;
     }
+    split_global_init();
     for (Func* f : prog_.funcs)
         if (!f->runtime && f->body && interner().name(f->name) == "main") prog_.main = f;
     if (!prog_.main && !tu_main_lines_ && !parse_setup.main_optional) fatal("no definition of 'main'");
