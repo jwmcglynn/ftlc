@@ -795,7 +795,8 @@ bool Parser::needs_elem_helper(Type* et) {
     complete_lazy(et);
     if (et->is_string()) return false;
     if (et->is_vector())
-        return et->base->needs_zero_init() || (et->base->is_class() && !trivial_copy_type(et->base));
+        return et->base->needs_zero_init() || (et->base->is_class() && !trivial_copy_type(et->base))
+            || (own_new_ && et->base->align > 16);
     if (et->is_class()) return !trivial_copy_type(et);
     return false;
 }
@@ -969,7 +970,7 @@ Expr* Parser::vector_from_list(Expr* v, Expr* list) {
         for (Expr* a : list->args()) check_owning_init(et, a, OwnInit::Copy);
     Expr* seq = rt_call(
         HookId::rt_vec_resize,
-        {addr_of(v), int_lit(i64(list->args().size()), long_type), int_lit(et->size, long_type)},
+        {addr_of(v), int_lit(i64(list->args().size()), long_type), elem_size(et)},
         list->loc
     );
     bool vec_et = et->is_vector();
@@ -1180,6 +1181,12 @@ Func* Parser::reloc_helper(Type* cls) {
     return h.f;
 }
 
+Expr* Parser::vec_free(Expr* v, const Type* et, SrcLoc loc) {
+    if (own_new_ && et->align > 16)
+        return rt_call("__ftl_vec_free_aligned", {cast(v, ptr(void_type)), int_lit(et->align, ulong_type, loc)}, loc);
+    return rt_call(HookId::rt_vec_free, {cast(v, ptr(void_type))}, loc);
+}
+
 Expr* Parser::vec_slot(Var* slot, SrcLoc loc) {
     Expr* e = un(ExprKind::Deref, slot->ty->base, var_ref(slot, loc));
     e->vec_elem = true;
@@ -1202,7 +1209,7 @@ Expr* Parser::vec_append(Expr* v, const Function<Expr*(Expr*)>& make_elem, SrcLo
         if (et->needs_zero_init())
             c = comma(bin(ExprKind::Assign, et, var_ref(t, loc), mk(ExprKind::InitList, et, loc)), c);
         Expr* grow = assign(
-            var_ref(slot, loc), rt_call(HookId::rt_vec_grow, {addr_of(v), int_lit(et->size, long_type)}, loc)
+            var_ref(slot, loc), rt_call(HookId::rt_vec_grow, {addr_of(v), elem_size(et)}, loc)
         );
         c = comma(comma(cast(c, void_type), grow), bin(ExprKind::Assign, et, vec_slot(slot, loc), var_ref(t, loc)));
         return comma(cast(c, void_type), vec_slot(slot, loc));
@@ -1218,7 +1225,7 @@ Expr* Parser::vec_append(Expr* v, const Function<Expr*(Expr*)>& make_elem, SrcLo
             cast(
                 rt_call(
                     HookId::rt_vecx_slot,
-                    {cast(var_ref(pv, loc), ptr(void_type)), int_lit(et->size, long_type),
+                    {cast(var_ref(pv, loc), ptr(void_type)), elem_size(et),
                      cast(addr_of(var_ref(np, loc)), ptr(void_type))},
                     loc
                 ),
@@ -1244,7 +1251,8 @@ Expr* Parser::vec_append(Expr* v, const Function<Expr*(Expr*)>& make_elem, SrcLo
     seq = comma(
         seq,
         rt_call(
-            HookId::rt_vecx_finish, {cast(var_ref(pv, loc), ptr(void_type)), cast(var_ref(np, loc), ptr(void_type))},
+            HookId::rt_vecx_finish,
+            {cast(var_ref(pv, loc), ptr(void_type)), cast(var_ref(np, loc), ptr(void_type)), elem_size(et)},
             loc
         )
     );
@@ -1322,7 +1330,7 @@ Expr* Parser::vector_push(Expr* v, Expr* x, SrcLoc loc, bool ordered, InitKind k
             tv->no_dtor = true;
             Var* slot = new_temp(ptr(et), loc);
             Expr* grow = assign(
-                var_ref(slot, loc), rt_call(HookId::rt_vec_grow, {addr_of(v), int_lit(et->size, long_type)}, loc)
+                var_ref(slot, loc), rt_call(HookId::rt_vec_grow, {addr_of(v), elem_size(et)}, loc)
             );
             Expr* mv = bin(ExprKind::Assign, et, vec_slot(slot, loc), var_ref(tv, loc));
             if (et->needs_zero_init())
@@ -1366,7 +1374,7 @@ Expr* Parser::vector_push(Expr* v, Expr* x, SrcLoc loc, bool ordered, InitKind k
     }
     Var* slot = new_temp(ptr(et), loc);
     Expr* grow =
-        assign(var_ref(slot, loc), rt_call(HookId::rt_vec_grow, {addr_of(v), int_lit(et->size, long_type)}, loc));
+        assign(var_ref(slot, loc), rt_call(HookId::rt_vec_grow, {addr_of(v), elem_size(et)}, loc));
     Expr* dst = vec_slot(slot, loc);
     Expr* last = comma_last(x);
     bool prvalue = last->kind == ExprKind::Var && last->var->prvalue;
@@ -1551,6 +1559,12 @@ Expr* Parser::vector_assign(Expr* l, Expr* r) {
     Expr* pre;
     l = once_lvalue(l, &pre);
     if (pre) return comma(pre, assign(l, r));
+    if (cxx() && l->ty->cv) {  // The first value of a const vector. An assignment in the program is an error before.
+        Expr* first = mk(l->kind, l->ty, l->loc);
+        *first = *l;
+        first->ty = Types::unqual(l->ty);
+        l = first;
+    }
     if (fn_ && cxx() && r->xvalue && r->moved) {
         const Expr* base = l;
         while (base->kind == ExprKind::Member) base = base->a;
@@ -1618,7 +1632,7 @@ Expr* Parser::vector_assign(Expr* l, Expr* r) {
             seq,
             rt_call(
                 HookId::rt_vec_resize,
-                {var_ref(pd, l->loc), cast(vec_size(src), long_type), int_lit(vt->base->size, long_type)},
+                {var_ref(pd, l->loc), cast(vec_size(src), long_type), elem_size(vt->base)},
                 l->loc
             )
         );
@@ -1666,7 +1680,7 @@ Expr* Parser::vector_assign(Expr* l, Expr* r) {
     return comma(
         rt_call(
             HookId::rt_vec_copy,
-            {addr_of(l), addr_of(materialize(r)), int_lit(l->ty->base->size, long_type),
+            {addr_of(l), addr_of(materialize(r)), elem_size(l->ty->base),
              int_lit(copy_kind(l->ty->base), int_type)},
             l->loc
         ),
@@ -1695,7 +1709,7 @@ Expr* Parser::vec_construct_from(Expr* ve, Expr* src, SrcLoc loc) {
     seq = comma(
         seq,
         rt_call(
-            HookId::rt_vec_resize, {addr_of(ve), cast(vec_size(sv), long_type), int_lit(vt->base->size, long_type)},
+            HookId::rt_vec_resize, {addr_of(ve), cast(vec_size(sv), long_type), elem_size(vt->base)},
             loc
         )
     );
@@ -4002,6 +4016,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         hard_off_seen_ = !lex_options.hardened;
         return int_lit(lex_options.hardened ? 1 : 0, bool_type, loc);
     }
+    if (nullary("__builtin_ftl_own_new")) return int_lit(own_new_, int_type, loc);
     if (nullary("__builtin_ftl_vector_bytes")) return int_lit(target_vector_bytes, int_type, loc);
     if (name.size() >= 14 && name[10] <= 'Z' && name.starts_with("__builtin_") && peek(1).kind == Tok::LParen
         && peek(2).kind == Tok::RParen) {

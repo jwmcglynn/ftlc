@@ -1605,7 +1605,7 @@ template <> class basic_stringbuf<char, char_traits<char>, allocator<char>> : pu
   string str() && {
     long n = __hi();
     string r;
-    if (__d != __sso && n > 22 && __cap > n) {
+    if (!__builtin_ftl_own_new() && __d != __sso && n > 22 && __cap > n) {
       __d[n] = 0;
       __ftl_string* t = (__ftl_string*)(void*)&r;
       t->p = __d, t->n = n, t->cap = __cap | (1L << 63);
