@@ -4276,6 +4276,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 a_.syscall();
                 return;
             case AsmOp::Isb:
+            case AsmOp::Rbit:
             case AsmOp::Nop:
             case AsmOp::A64Word:
             case AsmOp::ClearCache:
