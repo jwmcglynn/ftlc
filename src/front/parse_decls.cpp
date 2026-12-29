@@ -3618,6 +3618,7 @@ void Parser::declare_this(Type* cls, u8 cv) {
 }
 
 Type* Parser::declarator(Type* base, u32* name, Vec<Var*>* params, bool direct_init) {
+    bool of_typedef = exchange(typedef_declarator_, false);
     if (stack_low()) stack_overflow(nesting_loc());
     if (base->kind == TypeKind::Func) last_noexcept_ = last_noexcept_strict_ = last_noexcept_spec_ = base->nx;
     auto volatile_object = [this] {
@@ -3808,7 +3809,7 @@ Type* Parser::declarator(Type* base, u32* name, Vec<Var*>* params, bool direct_i
             || peek(3).kind == Tok::RParen || peek(3).kind == Tok::Semi || peek(3).kind == Tok::Comma
             || peek(3).kind == Tok::LBrace
             || param_declarator_)
-        && (!is_type_start(1)
+        && (!is_type_start(1) || of_typedef
             || (!param_declarator_
                 && (peek(3).kind == Tok::LParen
                     || (depth() == 0 && !class_body_depth_
