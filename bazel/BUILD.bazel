@@ -1,0 +1,55 @@
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load(":cc_toolchain.bzl", "ftlc_toolchain")
+
+# --@ftlc//bazel:enabled builds every C++ target with FTLC. Tools that run during the build keep the regular compiler:
+# the scope leaves this flag out of the exec configuration.
+bool_flag(
+    name = "enabled",
+    build_setting_default = False,
+    scope = "target",
+    visibility = ["//visibility:public"],
+)
+
+# For select(): true in a build with FTLC
+config_setting(
+    name = "is_enabled",
+    flag_values = {":enabled": "True"},
+    visibility = ["//visibility:public"],
+)
+
+# The compiler to run, by default built from the source here. Point it at another one with --@ftlc//bazel:compiler=//some:ftlc
+label_flag(
+    name = "compiler",
+    build_setting_default = "//src:compiler",
+    visibility = ["//visibility:public"],
+)
+
+[
+    ftlc_toolchain(
+        name = "{}_{}".format(os, cpu),
+        cpu = cpu,
+        os = os,
+    )
+    for os, cpu in [
+        ("linux", "x86_64"),
+        ("linux", "arm64"),
+        ("macos", "arm64"),
+    ]
+]
+
+# The platforms that //src builds the compiler for
+[
+    config_setting(
+        name = "{}_{}_host".format(os, cpu),
+        constraint_values = [
+            "@platforms//os:" + os,
+            "@platforms//cpu:" + cpu,
+        ],
+        visibility = ["//src:__pkg__"],
+    )
+    for os, cpu in [
+        ("linux", "x86_64"),
+        ("linux", "arm64"),
+        ("macos", "arm64"),
+    ]
+]

@@ -44,7 +44,8 @@ int main(int argc, char** argv) {
         write_if_changed(gen / "runtime_embed.cpp", Embed::runtime_embed(src / "rt", argc == 4 ? argv[3] : "x64-linux"));
         std::vector<fs::path> files;
         for (const auto& entry : fs::recursive_directory_iterator(src))
-            if (entry.is_regular_file() && !entry.path().filename().string().contains(".extracted"))
+            if (entry.is_regular_file() && !entry.path().filename().string().contains(".extracted")
+                && entry.path().filename() != "BUILD.bazel")
                 files.push_back(entry.path().lexically_relative(src));
         std::sort(files.begin(), files.end());
         string lines;
