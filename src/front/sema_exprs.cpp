@@ -478,6 +478,9 @@ Expr* Parser::partial_address(Expr* e) {
 
 Expr* Parser::addr_of(Expr* e) {
     if (!ld_used_ && is_ld(e->ty) && !in_runtime()) ld_used_ = true;
+    if (e->kind == ExprKind::FuncRef && !template_refs_.contains(e->fn) && !overload_refs_.contains(e)
+        && !mixed_refs_.contains(e) && !partial_refs_.contains(e))
+        if (Func* f = sole_visible(e->fn)) return use(f), func_address(f, e->loc);
     if (e->kind == ExprKind::FuncRef)
         return template_refs_.contains(e->fn) || overload_refs_.contains(e) || (cxx() && e->fn->next_overload)
                 || mixed_refs_.contains(e)
@@ -776,8 +779,11 @@ __attribute__((noinline)) void Parser::brace_narrowing_check(Expr* x, const Type
 }
 
 [[gnu::noinline]] Expr* Parser::decay_slow(Expr* e) {
-    if (e->kind == ExprKind::FuncRef)
-        return template_refs_.contains(e->fn) || overload_refs_.contains(e) ? e : func_address(e->fn, e->loc);
+    if (e->kind == ExprKind::FuncRef) {
+        if (template_refs_.contains(e->fn) || overload_refs_.contains(e)) return e;
+        Func* f = sole_visible(e->fn);
+        return f ? (use(f), func_address(f, e->loc)) : func_address(e->fn, e->loc);
+    }
     if (e->kind == ExprKind::Deref && e->ty->kind == TypeKind::Func) return addr_of(e);
     if (e->ty->kind == TypeKind::Array) {
         mark_addr_taken(e);

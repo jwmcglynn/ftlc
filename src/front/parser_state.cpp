@@ -725,7 +725,7 @@ const Entry* Parser::lookup_ns(const Vec<Entry>& st, u32 sym, bool* local, const
             continue;
         if (view_filter_ && !x.rt && anon_ns_hides(x.ns)) [[unlikely]]
             continue;
-        if (skip && (&x == skip || fn_name_hidden(sym, x))) continue;
+        if (skip && (&x == skip || fn_name_hidden(sym, x) || (skip->kind == EntryKind::Func && fns_hidden(x, sym)))) continue;
         int r = x.rt && !ns_effective(x.ns) ? lib_rank(sym) : ns_rank(x.ns);
         if (!x.rt && in_runtime() && r >= 0) r += 1 << 20;
         bool over_member = best && best->member && !x.member && !x.rt;
@@ -742,6 +742,8 @@ const Entry* Parser::lookup_ns(const Vec<Entry>& st, u32 sym, bool* local, const
     if (view_filter_ && !skip && sym < ns_dup_syms_.size() && ns_dup_syms_[sym] && best && best->kind == EntryKind::Namespace
         && !best->rt && ns_view_hides(u64(best->value)))
         if (const Entry* other = lookup_ns(st, sym, nullptr, best)) return other;
+    if (view_filter_ && !skip && best && fns_hidden(*best, sym)) [[unlikely]]
+        if (const Entry* other = lookup_ns(st, sym, nullptr, best)) return other;
     if (view_filter_ && !skip && best && st.size() > 1 && (best->kind == EntryKind::Func || best->kind == EntryKind::Template)
         && fn_name_hidden(sym, *best)) [[unlikely]] {
         for (const Entry& x : st)
@@ -750,6 +752,23 @@ const Entry* Parser::lookup_ns(const Vec<Entry>& st, u32 sym, bool* local, const
             return other;
     }
     return best;
+}
+
+// Whether an entry holds only functions that this file does not see: a name of an outer namespace is then the one meant.
+bool Parser::fns_hidden(const Entry& e, u32 sym) const {
+    if (e.kind != EntryKind::Func || e.rt || e.depth != 0 || !e.ns || sym >= fn_places_.size()) return false;
+    const FnPlace& p = fn_places_[sym];
+    if (p.unit != ~0u) {
+        if (!p.unit || p.unit - 1 == tu_count_ || pos_ < tu_start_ || class_inst_depth_ || (fn_ && fn_->inst_depth)
+            || in_runtime() || !cxx() || tu_count_ >= parse_setup.unit_reads->size())
+            return false;
+        for (const Func* f = static_cast<const Func*>(e.p); f; f = f->next_overload)
+            if (f->runtime || f->extern_c || f->c_linkage) return false;
+        return !(p.read && reads_have((*parse_setup.unit_reads)[tu_count_], p.read));
+    }
+    for (const Func* f = static_cast<const Func*>(e.p); f; f = f->next_overload)
+        if (!f->view_kept || f->view_exact || !view_hides(f)) return false;
+    return true;
 }
 
 int Parser::lib_rank(u32 sym) const {
@@ -1071,7 +1090,7 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
         fatal(loc, "redefinition of '{}'", interner().name(sym));
     if (member_shadow) member_shadows_.push_back({sym, p});
     if (view_filter_ && depth() == 0 && class_body_depth_ == 0 && !in_runtime() && cxx()
-        && (kind == EntryKind::Type ? static_cast<Type*>(p)->is_class()
+        && (kind == EntryKind::Type ? static_cast<Type*>(p)->is_class() || tu_view_decls_.contains(p)
                                     : kind == EntryKind::Template && static_cast<TemplateDef*>(p)->is_class))
         tu_view_decls_[p].push_back({static_cast<u32>(tu_count_), read_of_line(loc.line ? loc.line : peek().loc().line)});
     if (tu_main_lines_ && depth() == 0 && class_body_depth_ == 0) {

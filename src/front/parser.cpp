@@ -131,7 +131,11 @@ Program Parser::run() {
                            && (d->name == f->name || (d->extern_c && plain_name(d->name) == plain_name(f->name)));
                    }))
                 if (!alias_thunk(f, r) && same_type(f->ty, r->ty)) use(r), f->link = r;
-    for (auto [f, first] : asm_same_func_) link_to(first, f, true);
+    for (auto [f, first] : asm_same_func_) {
+        // One of two declarations may already lead to the definition in a file of the other language.
+        while (f->link && f != first) f = f->link;
+        link_to(first, f, true);
+    }
     for (auto [f, first] : asm_same_func_) {
         while (first->link) first = first->link;
         link_to(f, first, true);
@@ -751,10 +755,11 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
     bool alias_mark = false;
     Token packed_mark{};
     packed_mark.sym = 0;
+    static const u32 sym_tu_end = interner().intern("__ftl_tu_end");
     Vec<u8> special;
     for (u32 sym :
          {sym_attr, sym_attr2, sym_alignas, sym_alignas2, sym_asm, sym_asm2, sym_asm3, sym_restrict, sym_restrict2,
-          sym_restrict3, sym_ext, cxx ? u32(S_operator) : sym_ext}) {
+          sym_restrict3, sym_ext, sym_tu_end, cxx ? u32(S_operator) : sym_ext}) {
         if (sym >= special.size()) special.resize(sym + 1, 0);
         special[sym] = 1;
     }
@@ -979,7 +984,6 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
     };
     usize region_next = 0, region_filed = SIZE_MAX;
     LexResult::AttrRec region{};
-    static const u32 sym_tu_end = interner().intern("__ftl_tu_end");
     auto enter_regions = [&](usize i) {
         if ((region.fn || region.isa) && t[i].kind == Tok::Ident && t[i].sym == sym_tu_end)
             region = {};
@@ -1018,7 +1022,10 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
         kept.clear();
         return more;
     };
-    bool marked = lx.marks.covers(from, t.size());
+    const Vec<u8>* langs = parse_setup.unit_langs;
+    usize unit = 0;
+    if (langs && !langs->empty()) cxx = (*langs)[0];
+    bool marked = !langs && lx.marks.covers(from, t.size());
     const usize marks_from = lx.marks.begin, unit_size = t.size() - from;
     const u32 *mark = lx.marks.at.data(), *mark_end = mark + lx.marks.at.size();
     for (usize i = from; i < t.size();) {
@@ -1051,6 +1058,11 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
             w += i - s;
             if (i >= n) break;
             if (i == stop) continue;
+        }
+        if (langs && t[i].kind == Tok::Ident && t[i].sym == sym_tu_end) {
+            if (unit + 1 < langs->size()) cxx = (*langs)[++unit];
+            t[w++] = t[i++];
+            continue;
         }
         if (t[i].kind == Tok::Ident && t[i].sym == S_operator && i + 1 < t.size() && t[i + 1].kind == Tok::Ident)
             lx.alloc_op |= t[i + 1].sym == S_new || t[i + 1].sym == S_delete;
@@ -1811,7 +1823,9 @@ void Parser::end_translation_unit() {
         header_statics_.clear();
         tu_local_.insert(tu_local_.end(), group_local_.begin(), group_local_.end());
         tu_tags_.insert(tu_tags_.end(), group_tags_.begin(), group_tags_.end());
+        tu_partials_.insert(tu_partials_.end(), group_partials_.begin(), group_partials_.end());
         group_local_.clear();
+        group_partials_.clear();
         group_tags_.clear();
     }
     forget_all_lookups();
@@ -1865,6 +1879,8 @@ void Parser::end_translation_unit() {
     }
     if (group_tags_.empty()) tu_tag_pos_.clear();
     tu_local_.clear();
+    for (TemplateDef* ps : tu_partials_) ps->other_unit = true;
+    tu_partials_.clear();
     tu_funcs_.clear();
     tu_tags_.clear();
     tu_distinct_tags_.clear();
@@ -2024,7 +2040,9 @@ void Parser::unit_funcs_end() {
     if (!lx_.collect_uses.empty()) tu_main_funcs_.clear();
     overload_index_.clear();
     for (auto& [sym, f] : tu_main_funcs_) {
-        bool gone = (f->attrs & FnAttr::Internal) || (deleted_templates_ && deleted_specs_.contains(f));
+        // A header can keep an unnamed namespace open for the next file, which must not see this file's functions in it
+        bool gone = (f->attrs & FnAttr::Internal) || (deleted_templates_ && deleted_specs_.contains(f))
+            || (in_unnamed_ns(f->ns) && !tu_hdr_redeclared_.contains(f));
         if ((!gone && (tu_hdr_redeclared_.contains(f) || f->extern_c || f->c_linkage)) || f->cls || f->runtime
             || f->inst_of || f->tmpl_inst)
             continue;
@@ -2088,6 +2106,9 @@ void Parser::unit_header_statics() {
     for (auto& [old, c] : copies)
         for (Var::Reloc& r : c->relocs())
             if (auto it = copies.find(r.target); it != copies.end()) r.target = it->second;
+    if (!copies.empty())
+        for (auto& [sym, p] : group_local_)
+            if (auto it = copies.find(static_cast<Var*>(p)); it != copies.end()) p = it->second;
 }
 
 void Parser::c_names() {
