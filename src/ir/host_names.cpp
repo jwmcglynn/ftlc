@@ -8,7 +8,7 @@ namespace Ftl::IR {
 
 static bool narrow_pointer(const Type* t) { return target_ptr_size == 4 && t->kind == TypeKind::Ptr; }
 
-static Function* host_wrapper(Function* f, const Type* ft) {
+static Function* host_wrapper(Function* f, const Type* ft, Function* attach) {
     Function* w = arena().make<Function>();
     w->name = "__ftl_export." + f->name;
     w->params = f->params, w->ret_ty = f->ret_ty, w->ret_bool = f->ret_bool;
@@ -23,6 +23,7 @@ static Function* host_wrapper(Function* f, const Type* ft) {
         w->blocks[0]->insert_at(k, arg);
         args.push_back(narrow ? b.make(Op::Trunc, Ty::I32, {arg}) : pointer ? b.make(Op::ZExt, Ty::I64, {arg}) : arg);
     }
+    if (attach) b.make(Op::Call, Ty::None)->callee = attach;
     Inst* call = b.make(Op::Call, f->ret_ty);
     call->callee = f;
     for (Inst* arg : args) call->ops.push_back(arg);
@@ -68,7 +69,7 @@ void lower_host_names(const Program& prog, Module& mod, Function* (*irf_of)(cons
             if (narrow_pointer(f->ty->base)) irf->ret_ty = Ty::I32;
         }
         if (f->body && names[2]) {
-            Function* w = host_wrapper(irf, f->ty);
+            Function* w = host_wrapper(irf, f->ty, target_os_macos ? find_function(mod, "__ftl_host_attach") : nullptr);
             mod.funcs.push_back(w);
             mod.host_exports.push_back({w, text(names[2])});
         }

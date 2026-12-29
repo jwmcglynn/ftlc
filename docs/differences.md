@@ -8,9 +8,11 @@ does not support gives one error (the few noted below throw at run time instead)
 ## Building
 
 - The output is one executable: static on Linux; on macOS and Windows it links only the system's own libraries.
-  No shared libraries at link time; `dlopen` works on macOS and Windows, and on Linux with `-fdlopen`
+  FTLC writes no shared libraries, and links them only [on macOS](targets/a64-macos.md#shared-libraries-and-frameworks);
+  `dlopen` works on macOS and Windows, and on Linux with `-fdlopen`
   ([shared-libraries.md](shared-libraries.md), experimental).
-- FTLC links only what it compiles: no prebuilt `.o`, `.a` or `.so`. Put a library's sources on the command line.
+- FTLC links only what it compiles: no prebuilt `.o`, `.a` or `.so` (a `.dylib` works on macOS). Put a library's
+  sources on the command line.
 - All source files of one command are compiled together; each header is read once.
 - A system header FTLC does not provide (`<sys/...>`, `<linux/...>` ...) is read as empty when included, and
   `__has_include` gives 0 for it; on Linux, `__has_include` gives 1 for the kernel and glibc headers the library
@@ -39,7 +41,7 @@ does not support gives one error (the few noted below throw at run time instead)
 - C89 forms (implicit `int`, undeclared functions) are errors with every `-std`; GCC 14 accepts them with
   `-std=gnu89`.
 - Modules: only `import std;` and `import std.compat;`.
-- No Objective-C or Objective-C++ yet, and no `-framework`.
+- No Objective-C or Objective-C++ yet. `-framework` links macOS programs only.
 - No decimal floats, nested functions, `.intel_syntax` or `ms_abi`.
 - No `ifunc`, `target` multiversioning, `weakref` or `#pragma weak`.
 - No Clang `ext_vector_type`; GCC's `vector_size` works.

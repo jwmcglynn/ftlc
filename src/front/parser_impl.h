@@ -2043,6 +2043,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         Var* self = nullptr;
         bool default_ref = false, default_val = false;
         bool star_this = false;
+        bool block = false;  // Apple's block: what a reference refers to is not copied
         bool coro_body = false;
 #if FTLC_CUDA
         bool team = false, task = false;
@@ -2236,6 +2237,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     OrderedMap<String, Callbacks> callbacks_;
     UnorderedMap<Func*, Func*> callback_entries_;
     Stmt* fp_raw_test(Func* raw, Func* in, Type* rt, SrcLoc loc, const Var* skip = nullptr);
+    Stmt* fp_raw_block_test(Func* in, Type* fty, usize first, usize args_end, SrcLoc loc);
     bool build_fp_wide();
     Func* fp_wide_[2] = {nullptr, nullptr};
     Vec<Func*> fp_wide_fns_, fp_data_fns_;
@@ -4125,8 +4127,40 @@ class Parser : TokenCursor, ParseState, SoftState {
     Vec<Func*> func_by_id_;
 #endif
     static constexpr i64 first_func_id = 16;
+    // The program links shared libraries: its function pointers are addresses they can call.
+    const bool native_ = target_os_macos && parse_setup.libraries && parse_setup.libraries->given && !parse_setup.object;
+    // A function pointer as the number that the cases of a switch have for it
+    // (from 1, so that no function has the number that the code subtracts).
+    static constexpr i64 before_functions = native_functions - native_function_size;
+    i64 id_case(i64 id) const { return native_ ? (id - before_functions) / native_function_size : id; }
+    Expr* id_key(Expr* id);
+    Expr* raw_address(Expr* id, SrcLoc loc);
+    Stmt* raw_block_call(Func* in, Type* fty, usize first, usize args_end, Expr* address, Var* va, SrcLoc loc);
+    struct LibraryPointers {
+        bool open = false;
+        UnorderedSet<const void*> walked;
+        StringSet shapes;
+        UnorderedMap<Func*, Func*> entries;
+        Vec<Pair<i64, Func*>> cases;
+    } library_pointers_;
+    UnorderedSet<Func*> library_bound_;
+    UnorderedMap<Func*, Var*> library_objects_;
+    UnorderedMap<String, i64> library_imports_;
+    UnorderedMap<u32, Var*> library_slots_;
+    UnorderedMap<Func*, SrcLoc> class_varargs_;
+    void open_libraries();
+    String library_name(u32 name, SrcLoc loc, bool c_name) const;
+    String library_name(const Func* f) const;
+    i64 library_import(const String& name, bool weak, SrcLoc loc);
+    Var* library_slot(u32 import);
+    Var* library_object(Func* f);
+    bool bind_libraries();
+    void library_types(const Type* t);
+    Func* native_entry(Func* f);
+    bool build_native_entries();
     Func* func_of_id(i64 id) const {
-        u64 k = u64(id - first_func_id);
+        if (native_ && (id & (native_function_size - 1))) return nullptr;
+        u64 k = native_ ? u64(id - native_functions) / native_function_size : u64(id - first_func_id);
 #if FTLC_CUDA
         if (k < func_by_id_.size()) return func_by_id_[k];
         auto it = func_of_number_.empty() ? func_of_number_.end() : func_of_number_.find(id);
@@ -5052,8 +5086,10 @@ class Parser : TokenCursor, ParseState, SoftState {
     }
 #if FTLC_CUDA
     bool value_in_varargs(const Type* t);
-#endif
     Vec<Expr*> pack_varargs(Vec<Expr*> args, usize fixed, SrcLoc loc);
+#else
+    Vec<Expr*> pack_varargs(Vec<Expr*> args, usize fixed, SrcLoc loc, bool counted = false);
+#endif
     Expr* rt_call(StringView name, Vec<Expr*> args, SrcLoc loc) { return call(rt(name), std::move(args), loc); }
     Expr* rt_call(HookId h, Vec<Expr*> args, SrcLoc loc) { return call(rt(h), std::move(args), loc); }
     Expr* ref_bind_addr(Expr* e, Type* rt = nullptr);
@@ -6407,7 +6443,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     u32 sym_module_ = interner().intern("module");
     u32 sym_ret_ = interner().intern("__ret ");
 #else
-    u32 sym_module_ = interner().intern("module"), sym_ret_ = interner().intern("__ret");
+    u32 sym_module_ = interner().intern("module"), sym_ret_ = interner().intern("__ret"),
+        sym_block_maker = interner().intern("__ftl_block_maker");
 #endif
     u32 sym_placeholder_ = interner().intern("_");
     mutable Vec<u8> builtin_class_;

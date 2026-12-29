@@ -457,7 +457,7 @@ static bool apple_header(StringView n) {
         " mach/thread_act.h mach/thread_policy.h mach/mach_time.h mach/mach.h mach/mach_init.h mach/task.h mach/vm_map.h mach/vm_statistics.h"
         " mach/semaphore.h mach/mach_error.h malloc/malloc.h os/lock.h machine/endian.h sys/event.h sys/sysctl.h"
         " libkern/OSByteOrder.h libkern/OSCacheControl.h crt_externs.h libproc.h CommonCrypto/CommonRandom.h"
-        " CommonCrypto/CommonCryptoError.h ";
+        " CommonCrypto/CommonCryptoError.h pthread/qos.h sys/qos.h ";
     return listed_word(names, n);
 }
 #endif
@@ -1618,6 +1618,14 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm, bool u
         intm("__PDP_ENDIAN", 3412);
         intm("__BYTE_ORDER", 1234);
     }
+#if defined(FTL_OS_MACOS)
+    if (included("sys/ioctl.h") || included("linux/ioctl.h") || included("asm/ioctl.h"))
+        fn("_IOC(dir, group, nr, len) ((unsigned)(dir) | (((len) & 0x1fffU) << 16) | ((group) << 8) | (nr))\n"
+           "_IO(group, nr) _IOC(0x20000000U, (group), (nr), 0)\n_IOR(group, nr, t) _IOC(0x40000000U, (group), (nr), sizeof(t))\n"
+           "_IOW(group, nr, t) _IOC(0x80000000U, (group), (nr), sizeof(t))\n"
+           "_IOWR(group, nr, t) _IOC(0xc0000000U, (group), (nr), sizeof(t))\n"),
+        intm("IOC_VOID", 0x20000000), intm("IOC_OUT", 0x40000000);
+#endif
     if (included("asm/byteorder.h")) intm("__LITTLE_ENDIAN_BITFIELD", 1234);
     if (uapi && included("linux/version.h")) {
         fn("KERNEL_VERSION(a, b, c) (((a) << 16) + ((b) << 8) + ((c) > 255 ? 255 : (c)))\n");
@@ -1743,6 +1751,7 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm, bool u
              "THREAD_AFFINITY_POLICY 4\nTHREAD_AFFINITY_POLICY_COUNT 1\n"
              "SYNC_POLICY_FIFO 0\nMACH_PORT_NULL 0\nTASK_NULL 0\nMACH_TASK_BASIC_INFO 20\nMACH_TASK_BASIC_INFO_COUNT 12\n"
              "TASK_BASIC_INFO 18\nTASK_BASIC_INFO_64 18\nTASK_BASIC_INFO_COUNT 10\n"),
+            text("VM_FLAGS_SUPERPAGE_SHIFT 16\nVM_FLAGS_SUPERPAGE_SIZE_ANY 0x10000\nVM_FLAGS_SUPERPAGE_SIZE_2MB 0x20000\n"),
             fn("VM_MAKE_TAG(tag) ((tag) << 24)\n"),
         text("VM_FLAGS_FIXED 0\nVM_FLAGS_ANYWHERE 1\nHOST_VM_INFO64 4\nvm_page_size ((vm_size_t)16384)\n"
              "HOST_VM_INFO64_COUNT ((mach_msg_type_number_t)(sizeof(vm_statistics64_data_t) / sizeof(integer_t)))\n");
@@ -1755,10 +1764,8 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm, bool u
     if (included("libproc.h")) text("PROC_PIDREGIONINFO 7\nPROC_PIDREGIONINFO_SIZE 96\nPROC_PIDPATHINFO_MAXSIZE 4096\n");
     if (included("CommonCrypto/CommonRandom.h") || included("CommonCrypto/CommonCryptoError.h")) text("kCCSuccess 0\n");
     if (included("sys/mount.h") || included("sys/param.h")) text("MNT_RDONLY 0x1\nMNT_LOCAL 0x1000\n");
-    if (included("sys/ioctl.h"))
-        fn("_IOWR(g, n, t) (0xc0000000ul | (sizeof(t) & 0x1fff) << 16 | (g) << 8 | (n))\n");
-    if (included("pthread.h"))
-        text("QOS_CLASS_USER_INTERACTIVE 0x21\nQOS_CLASS_USER_INITIATED 0x19\nQOS_CLASS_DEFAULT 0x15\n"
+    if (included("pthread.h") || included("pthread/qos.h") || included("sys/qos.h"))
+        text("QOS_CLASS_UNSPECIFIED 0x00\nQOS_CLASS_USER_INTERACTIVE 0x21\nQOS_CLASS_USER_INITIATED 0x19\nQOS_CLASS_DEFAULT 0x15\n"
              "QOS_CLASS_UTILITY 0x11\nQOS_CLASS_BACKGROUND 0x09\n");
     if (included("os/lock.h")) text("OS_UNFAIR_LOCK_INIT ((os_unfair_lock){0})\n");
     if (included("sys/event.h"))

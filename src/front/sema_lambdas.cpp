@@ -138,6 +138,7 @@ Expr* Parser::captured_ref(Var* v, usize level, SrcLoc loc) {
         bool by_ref = L->default_ref;
         for (auto& [ev, r] : L->explicit_caps)
             if (ev == v) by_ref = r;
+        if (L->block && v->ty->kind == TypeKind::Ref && !v->ty->copy_in) by_ref = true;
         bool is_this = v->name == S_this || v == this_var_;
 #if FTLC_CUDA
         if (L->task) by_ref |= shared_by_team(v, level);
@@ -333,6 +334,7 @@ Expr* Parser::lambda_expr(SrcLoc loc) {
         if (accept(Tok::Assign)) {
             L->default_ref = false;
             L->default_val = true;
+            L->block = target_os_macos && pos_ > 5 && toks_[pos_ - 6].kind == Tok::Ident && toks_[pos_ - 6].sym == sym_block_maker;
         } else if (is(Tok::Amp) && (peek(1).kind == Tok::Comma || peek(1).kind == Tok::RBrack)) {
             next();
             L->default_ref = true;
@@ -879,6 +881,9 @@ Expr* Parser::generic_lambda(LambdaCtx* L, Vec<Pair<u32, Var*>>& init_vars, SrcL
                         see_unevaluated(v);
     if (L->default_ref || L->default_val) {
         auto mentioned = [&](u32 sym) { return named.contains(sym) || named.contains(pack_of(sym)); };
+        auto whole_ref = [&](const Var* v) {
+            return L->default_ref || (L->block && v->ty->kind == TypeKind::Ref && !v->ty->copy_in);
+        };
         for (Var* v : fn_->locals) {
             if (!v->name || v->name == sym_ret_) continue;
             if (v != this_var_ && v->name != S_this && !mentioned(v->name)) {
@@ -893,7 +898,7 @@ Expr* Parser::generic_lambda(LambdaCtx* L, Vec<Pair<u32, Var*>>& init_vars, SrcL
             if (!e || e->kind != EntryKind::Var || e->p != v) continue;
             if (captured(v) || constexpr_image_of_.contains(v)) continue;
             if (v == this_var_ && v->name != S_this) g->renames.push_back({v, S_this});
-            caps.push_back({v, L->default_ref && v != this_var_ && v->name != S_this});
+            caps.push_back({v, whole_ref(v) && v != this_var_ && v->name != S_this});
         }
         bool in_lambda = !lambdas_.empty() && fn_ == lambdas_.back()->fn;
         for (u32 d = max<u32>(floor_, 1); d <= depth(); ++d)
@@ -916,7 +921,7 @@ Expr* Parser::generic_lambda(LambdaCtx* L, Vec<Pair<u32, Var*>>& init_vars, SrcL
                     fatal(loc, "cannot bind bit-field '{}' to a reference", String(interner().name(sym)));
                 if (captured(v)) continue;
                 if (self && v->name != S_this) g->renames.push_back({v, S_this});
-                caps.push_back({v, L->default_ref && !self});
+                caps.push_back({v, whole_ref(v) && !self});
             }
     }
     for (auto& [sym, tv] : init_vars)

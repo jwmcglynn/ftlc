@@ -232,6 +232,7 @@ Program Parser::run() {
             prog_.globals.erase(it), prog_.globals.push_back(g);
     if (diag_errors()) diag_finish();
     prog_.roots.push_back(rt(HookId::rt_exit));
+    if (native_) open_libraries();
     if (!target_start_hook.empty() && runtime_func(target_start_hook))
         prog_.roots.push_back(rt(target_start_hook));
 #if FTLC_CUDA
@@ -421,10 +422,12 @@ Program Parser::run() {
     if (Cuda::on()) finish_cuda();
 #endif
     prog_.fn_ids = first_func_id + i64(func_by_id_.size()) - 1;
-    prog_.first_fn_id = first_func_id;
+    prog_.first_fn_id = native_ ? native_functions : first_func_id, prog_.fn_id_step = native_ ? native_function_size : 1;
     prog_.fn_by_id = func_by_id_;
 #if FTLC_CUDA
     if (FTLC_CUDA && !func_of_number_.empty()) name_numbers();
+#else
+    if (native_) prog_.native_entries = func_by_id_.size();
 #endif
     return std::move(prog_);
 }
@@ -591,7 +594,7 @@ static void host_name_attr(const LexResult& lx, usize i, StringView a, u32* host
 static u16 fn_attr_bit(StringView n) {
     n = attr_plain_name(n);
     if (n == "noinline") return FnAttr::NoInline;
-    if (n == "weak") return FnAttr::Weak;
+    if (n == "weak" || (n == "weak_import" && parse_setup.libraries && parse_setup.libraries->given)) return FnAttr::Weak;
     if (n == "cold") return FnAttr::Cold;
     if (n == "hot") return FnAttr::Hot;
     if (n == "pure") return FnAttr::Pure;
@@ -2458,6 +2461,140 @@ void Parser::set_lang(bool cxx) {
     }
 }
 
+// Keeps the token indexes of '#pragma GCC target' regions right while a pass over the tokens moves them.
+struct RegionMover {
+    Vec<Pair<u32, String>>& at;
+    usize next = 0;
+    // The token at 'from' and those behind it, up to the next call, go to 'to'.
+    void move(usize from, usize to) {
+        for (; next < at.size() && at[next].first <= from; ++next) at[next].first = u32(to);
+    }
+};
+// Apple's blocks as C++: 'R (^name)(A)' is a pointer to a function with a first parameter that nothing can pass, which
+// keeps it apart from pointers to functions, and '^(A) { ... }' is a lambda that __ftl_block_maker lays out as a block.
+static void rewrite_blocks(LexResult& lx, usize from) {
+    static const u32 sym_block = interner().intern("__block"), sym_tag = interner().intern("__ftl_block_tag"),
+                     sym_maker = interner().intern("__ftl_block_maker");
+    Vec<Token>& t = lx.tokens;
+    auto kind = [&](usize k) { return k < t.size() ? t[k].kind : Tok::Eof; };
+    // Only behind these can '^' not be an exclusive or.
+    auto block_at = [&](usize k) {
+        if (t[k].kind != Tok::Caret || k <= from) return false;
+        Tok p = t[k - 1].kind;
+        return p == Tok::LParen || p == Tok::Comma || p == Tok::Assign || p == Tok::KwReturn || p == Tok::LBrace
+            || p == Tok::Question || p == Tok::Colon;
+    };
+    bool any = false;
+    for (usize k = from; k < t.size() && !any; ++k) any = block_at(k) || (t[k].kind == Tok::Ident && t[k].sym == sym_block);
+    if (!any) return;
+    // Whether the parenthesis opens the arguments of a call, not a declaration's or an expression's: a block lives
+    // until the end of its statement, and what a declaration makes outlives that.
+    auto opens_call = [&](usize k) {
+        if (kind(k) != Tok::LParen || k <= from) return false;
+        usize n = k - 1;
+        if (t[n].kind == Tok::RParen || t[n].kind == Tok::RBrack) return true;
+        if (t[n].kind == Tok::Gt || t[n].kind == Tok::Shr) {  // f<A>(
+            for (int d = 0; n > from; --n)
+                if ((d += angle_nesting(t[n].kind)) >= 0) break;
+            if (n <= from) return false;
+            --n;
+        }
+        if (t[n].kind != Tok::Ident) return false;
+        while (n > from + 1 && t[n - 1].kind == Tok::ColonColon && t[n - 2].kind == Tok::Ident) n -= 2;
+        if (n > from && t[n - 1].kind == Tok::ColonColon) --n;
+        Tok p = n > from ? t[n - 1].kind : Tok::Eof;
+        return p != Tok::Ident && p != Tok::Gt && p != Tok::Shr && p != Tok::Star && p != Tok::Amp && p != Tok::AmpAmp
+            && p != Tok::KwConst && p != Tok::KwAuto;
+    };
+    Vec<Token> out(t.begin(), t.begin() + from);
+    out.reserve(t.size() + 256);
+    RegionMover regions{lx.pragma_targets};
+    while (regions.next < lx.pragma_targets.size() && lx.pragma_targets[regions.next].first < from) ++regions.next;
+    usize tag_at = 0, const_after = 0;
+    Vec<usize> open_at;  // the brackets around the token
+    Vec<Pair<usize, Vec<Token>>> results;  // the result types that go behind the parameters ending at the index
+    for (usize k = from; k < t.size(); ++k) {
+        Token at = t[k];
+        regions.move(k, out.size());
+        auto put = [&](Tok kd, u32 sym = 0) {
+            Token x = at;
+            x.kind = kd, x.line_start = false;
+            if (sym) x.sym = sym;
+            out.push_back(x);
+        };
+        if (at.kind == Tok::Ident && at.sym == sym_block) {
+            // The block has a copy: a change on either side would not reach the other, so the variable is const.
+            usize star = 0;
+            bool plain = true;
+            int d = 0;
+            for (usize n = k + 1; n < t.size(); ++n) {
+                Tok x = t[n].kind;
+                if (!d && (x == Tok::Assign || x == Tok::Semi || x == Tok::LBrace || x == Tok::LParen || x == Tok::Comma)) {
+                    plain &= x != Tok::Comma && (x != Tok::LParen || (kind(n + 1) != Tok::Star && kind(n + 1) != Tok::Caret));
+                    break;
+                }
+                d += angle_nesting(x);
+                if (!d && x == Tok::Star) star = n;
+                if (!d && (x == Tok::Amp || x == Tok::AmpAmp || x == Tok::LBrack)) plain = false;
+            }
+            for (usize n = star, in = 0; star && plain && kind(n) != Tok::Eof && (in || kind(n) != Tok::Semi); ++n) {
+                in += usize(nesting(kind(n)));
+                plain = in || kind(n) != Tok::Comma;  // '*a = x, *b = y'
+            }
+            if (!plain) fatal(at.loc(), "this form of a __block variable is not supported by FTLC yet");
+            if (star) const_after = star;
+            else put(Tok::KwConst);
+            continue;
+        }
+        if (block_at(k)) {
+            usize n = k + 1;
+            while (kind(n) == Tok::KwConst) ++n;
+            if (kind(n) == Tok::Ident) ++n;
+            if (t[k - 1].kind == Tok::LParen && kind(n) == Tok::RParen && kind(n + 1) == Tok::LParen) {
+                put(Tok::Star);
+                tag_at = n + 1;
+                continue;
+            }
+            usize open = k + 1, close = 0;  // '^R(P) {' becomes a lambda '(P) -> R {'
+            while (kind(open) != Tok::LParen && kind(open) != Tok::LBrace && kind(open) != Tok::Semi && kind(open) != Tok::Eof) ++open;
+            if (kind(open) == Tok::LParen)
+                for (int d = 0; close = open, open < t.size() && (d += nesting(t[open].kind)) > 0;) ++open;
+            if (open > t.size() || (close && kind(close + 1) != Tok::LBrace) || (!close && kind(open) != Tok::LBrace))
+                fatal(at.loc(), "this form of a block is not supported by FTLC yet");
+            if ((t[k - 1].kind != Tok::LParen && t[k - 1].kind != Tok::Comma) || open_at.empty() || !opens_call(open_at.back()))
+                fatal(at.loc(), "a block that is not an argument of a call is not supported by FTLC yet");
+            put(Tok::Ident, sym_maker), put(Tok::LBrace), put(Tok::RBrace), put(Tok::Assign);
+            put(Tok::LBrack), put(Tok::Assign), put(Tok::RBrack);
+            usize params = k + 1;
+            while (kind(params) != Tok::LParen && kind(params) != Tok::LBrace) ++params;
+            if (!close) put(Tok::LParen), put(Tok::RParen);
+            if (params > k + 1) {
+                results.push_back({close ? close : 0, Vec<Token>(t.begin() + k + 1, t.begin() + params)});
+                if (!close) put(Tok::Arrow), out.insert(out.end(), results.back().second.begin(), results.back().second.end()), results.pop_back();
+            }
+            k = params - 1;
+            continue;
+        }
+        if (opens(at.kind)) open_at.push_back(k);
+        else if (closes(at.kind) && !open_at.empty()) open_at.pop_back();
+        out.push_back(at);
+        if (const_after && k == const_after) put(Tok::KwConst), const_after = 0;
+        if (!results.empty() && k == results.back().first) {
+            put(Tok::Arrow), out.insert(out.end(), results.back().second.begin(), results.back().second.end());
+            results.pop_back();
+        }
+        if (tag_at && k == tag_at) {
+            put(Tok::Ident, sym_tag);
+            if (kind(k + 1) == Tok::KwVoid && kind(k + 2) == Tok::RParen) ++k;
+            else if (kind(k + 1) != Tok::RParen) put(Tok::Comma);
+            tag_at = 0;
+        }
+    }
+    regions.move(SIZE_MAX, out.size());
+    t = std::move(out);
+    lx.marks = {};
+}
+
 #if FTLC_CUDA
 static void name_nested_std(LexResult& lx, usize from) {
     static const u32 std_sym = interner().intern("std"), nested = interner().intern("std ");
@@ -2555,6 +2692,8 @@ Program parse(LexResult& lx, usize user_start, bool cxx) {
         return nothing;
     }
     name_nested_std(lx, user_start);
+#else
+    if (target_os_macos && cxx) rewrite_blocks(lx, user_start);
 #endif
     if (!lx.marks.covers(user_start, lx.tokens.size())) lx.marks.words = LexResult::WordsAll;
     strip_attributes(lx, user_start, cxx);

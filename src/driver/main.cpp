@@ -465,6 +465,10 @@ constexpr Pair<const char*, const char*> help_topics[] = {
      "-l<name>, -L<dir>\tlink lib<name>.a, made by ftlc, from <dir>; -lm,\n"
      "\t-lpthread, -ldl, -lstdc++ need nothing\n"
      "-Wl,<options>\tlinker options: -l, -L and, on Linux, -pie, -no-pie\n"
+#if defined(FTL_OS_MACOS)
+     "lib<name>.dylib\tlink a shared library, by its path or by -L and -l; also\n"
+     "\t-framework, -weak_framework, -F and -rpath, alone or in -Wl\n"
+#endif
      "-static, -s\thave no effect (static unless -fdlopen)\n"
      "-pie\tload the program at a random address (Linux)\n"
      "--cache\treuse the results of unchanged compiles\n"
@@ -922,7 +926,8 @@ bool takes_value(StringView a) {
         || a == "--color" || a == "--colour" || a == "-Xlinker" || a == "-Xassembler" || a == "--param"
         || a == "-fdebug-compilation-dir"
         || a == "--pgo-train" || a == "--embed-directory"
-        || (Ftl::target_os_macos && (a == "-arch" || a == "-isysroot"));
+        || (Ftl::target_os_macos && (a == "-arch" || a == "-isysroot" || a == "-framework" || a == "-weak_framework"
+                                     || a == "-weak_library" || a == "-F" || a == "-rpath"));
 }
 
 int asm_extension(StringView path) {
@@ -943,9 +948,7 @@ bool is_object_path(StringView p) {
 #if FTLC_CUDA
 void enable_openmp(Options& o);
 bool runtime_library(StringView n);
-#if FTLC_CUDA
 #include "cuda/driver/options.cpp"
-#endif
 
 bool asks_for_symbol(StringView flag) {
     return flag == "-u" || flag == "--undefined" || flag == "-undefined" || flag == "--require-defined"
@@ -994,9 +997,27 @@ String macros_of_standard(i64 cxx_year) {
     return macros;
 }
 
+#else
+#if defined(FTL_OS_MACOS)
+bool is_shared_library(StringView p) { return p.ends_with(".dylib") || p.ends_with(".tbd"); }
+// The options that name shared libraries. They keep their place among -l in `libs`, with a prefix.
+constexpr StringView library_words[] = {"-framework", "-weak_framework", "-weak_library"};
+Ftl::LinkLibraries link_libraries;
+void linker_word(Options& o, String& before, const String& w) {
+    String was = std::move(before);
+    before.clear();
+    if (was == "-rpath") link_libraries.rpaths.push_back(w);
+    else if (contains(library_words, was)) o.libs.push_back({o.inputs.size(), was + " " + w});
+    else if (w == "-rpath" || contains(library_words, w)) before = w;
+    else if (w.starts_with("-weak-l")) o.libs.push_back({o.inputs.size(), "-weak-l " + w.substr(7)});
+    else if (w[0] != '-' && is_shared_library(w)) o.libs.push_back({o.inputs.size(), "-library " + w});
+}
+#endif
+
 #endif
 Options parse_args(int argc, char** argv) {
     Options o;
+    String linker_option;
     IsaState isa;
     if (argc < 2) help();
 #if FTLC_CUDA
@@ -1061,6 +1082,12 @@ Options parse_args(int argc, char** argv) {
 #endif
     for (int i = 1; i < argc; ++i) {
         if (std::strncmp(argv[i], "--std=", 6) == 0) ++argv[i];
+#if defined(FTL_OS_MACOS)
+        if (argv[i][0] != '-' && o.lang == Options::Lang::ByExtension && is_shared_library(argv[i])) {
+            linker_word(o, linker_option, argv[i]);
+            continue;
+        }
+#endif
         if (argv[i][0] != '-') {
 #if FTLC_CUDA
             add_input(argv[i]);
@@ -1070,7 +1097,9 @@ Options parse_args(int argc, char** argv) {
             continue;
         }
         String a = argv[i];
-        if ((!Ftl::target_os_unix || Ftl::target_can_pie || Ftl::target_os_windows) && a == "-Xlinker" && i + 1 < argc) a = "-Wl," + String(argv[++i]);
+        if ((!Ftl::target_os_unix || Ftl::target_os_macos || Ftl::target_can_pie || Ftl::target_os_windows) && a == "-Xlinker"
+            && i + 1 < argc)
+            a = "-Wl," + String(argv[++i]);
         auto f_switch = [&a](StringView name, bool& flag, bool on = true) {
             StringView r = StringView(a).substr(min<usize>(2, a.size()));
             bool no = r.starts_with("no-");
@@ -1115,6 +1144,16 @@ Options parse_args(int argc, char** argv) {
                 option_error("'-arch %s': this ftlc builds arm64 programs only", argv[i]);
         } else if (Ftl::target_os_macos && a == "-isysroot" && i + 1 < argc) ++i;
         else if (Ftl::target_os_macos && a.starts_with("-mmacosx-version-min=")) continue;
+#if defined(FTL_OS_MACOS)
+        else if ((a == "-rpath" || contains(library_words, a)) && i + 1 < argc)
+            linker_word(o, linker_option, a), linker_word(o, linker_option, argv[++i]);
+        else if (a.starts_with("-weak-l") && a.size() > 7) linker_word(o, linker_option, a);
+        else if (a.starts_with("-F") && (a.size() > 2 || i + 1 < argc))
+            link_libraries.framework_dirs.push_back(a.size() > 2 ? a.substr(2) : String(argv[++i]));
+        else if (a == "-fobjc-link-runtime") {
+            o.libs.push_back({o.inputs.size(), "objc"}), o.libs.push_back({o.inputs.size(), "-framework Foundation"});
+        } else if (a == "-ObjC" || a.starts_with("-headerpad_max_install_names")) continue;
+#endif
         else if (!Ftl::target_is_x64 && a.starts_with("-mbranch-protection=")) {
             if (a != "-mbranch-protection=none" && !contains(ignored_hardening, a)) ignored_hardening.push_back(a);
         } else if (a == "-dumpmachine" || a == "-dumpversion" || a == "-dumpfullversion") {
@@ -1202,6 +1241,10 @@ Options parse_args(int argc, char** argv) {
                 }
 #endif
             }
+#if defined(FTL_OS_MACOS)
+            if (a[2] == 'l')
+                for (StringView w : Ftl::split(StringView(a).substr(4), ',')) linker_word(o, linker_option, String(w));
+#endif
             if (!Ftl::target_os_unix) {
                 if (a[2] == 'l') wasm_link_options(o, a, link_warnings);
             } else if (a.contains(",--export=")) {
@@ -1312,8 +1355,10 @@ Options parse_args(int argc, char** argv) {
                 enable_openmp(o);
                 continue;
             }
-#endif
             if (a == "-framework") option_error("'-framework': FTLC does not support Objective-C and Apple's frameworks yet");
+#else
+            if (a == "-framework") option_error("'-framework': this target has no frameworks");
+#endif
             if (a == "-fopenmp" || a == "-fopenacc" || a.starts_with("-fopenmp-"))
                 option_error("'%s': FTLC does not support OpenMP or OpenACC", a.c_str());
             if (!e)
@@ -1494,7 +1539,15 @@ Options parse_args(int argc, char** argv) {
 #if FTLC_CUDA
             while (++i < argc) add_input(argv[i]);
 #else
-            while (++i < argc) o.inputs.push_back(argv[i]), o.input_langs.push_back(o.lang);
+            while (++i < argc) {
+#if defined(FTL_OS_MACOS)
+                if (is_shared_library(argv[i])) {
+                    o.libs.push_back({o.inputs.size(), "-library " + String(argv[i])});
+                    continue;
+                }
+#endif
+                o.inputs.push_back(argv[i]), o.input_langs.push_back(o.lang);
+            }
 #endif
         else if (a == "--param" && i + 1 < argc) ++i;
         else if (a.starts_with("--param=")) continue;
@@ -2327,6 +2380,24 @@ bool runtime_library(StringView n) {
             if (n == r) return true;
     return false;
 }
+
+#if defined(FTL_OS_MACOS)
+bool link_shared(const Options& o, const String& option) {
+    usize space = option[0] == '-' ? option.find(' ') : String::npos;
+    String kind = option.substr(0, space), name = space == String::npos ? option : option.substr(space + 1);
+    bool weak = kind.starts_with("-weak");
+    if (kind == "-framework" || kind == "-weak_framework") return link_libraries.add_framework(name, weak), true;
+    if (kind == "-library" || kind == "-weak_library") return link_libraries.add_file(name, weak), true;
+    if (name.starts_with(':')) return false;
+    for (const String& dir : o.lib_dirs)
+        for (const char* ext : {".dylib", ".tbd", ".a"})
+            if (String p = dir + "/lib" + name + ext; file_exists(p)) return ext[1] != 'a' && (link_libraries.add_file(p, weak), true);
+    if (runtime_library(name)) return true;
+    if (link_libraries.add_system("/usr/lib/lib" + name + ".dylib", weak)) return true;
+    Ftl::fatal("-l%s: there is no lib%s.dylib or lib%s.a in the directories of -L, and the system has no such library",
+               name.c_str(), name.c_str(), name.c_str());
+}
+#endif
 
 Options::Lang input_lang(const Options& opt, StringView path, usize k = 0) {
     for (; k < opt.inputs.size(); ++k)
@@ -5057,8 +5128,14 @@ int compile_main(Options& opt) {
         );
     };
 #endif
+#if defined(FTL_OS_MACOS)
+    Ftl::parse_setup.libraries = &link_libraries;
+#endif
     for (usize l = 0; l < opt.libs.size() && !opt.assembly; ++l) {
         const String& name = opt.libs[l].second;
+#if defined(FTL_OS_MACOS)
+        if (link_shared(opt, name)) continue;
+#endif
         for (const String& dir : opt.lib_dirs)
             if (String p = dir + "/" + (name.starts_with(':') ? name.substr(1) : "lib" + name + ".a"); file_exists(p)) {
 #if FTLC_CUDA

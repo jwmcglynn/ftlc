@@ -177,7 +177,7 @@ i64 Parser::func_id(Func* f, Type* sig) {
 #if FTLC_CUDA
         id = Cuda::device() && !Cuda::own_names.empty() ? program_number(f) : first_func_id + i64(func_by_id_.size());
 #else
-        id = first_func_id + i64(func_by_id_.size());
+        id = native_ ? native_functions + native_function_size * i64(func_by_id_.size()) : first_func_id + i64(func_by_id_.size());
 #endif
         func_by_id_.push_back(f);
         addr_taken_[sig_key(view != f ? visible_func_type(f) : sig)].push_back(f);
@@ -207,6 +207,8 @@ Expr* Parser::func_address(Func* f, SrcLoc loc) {
             fatal(loc, "taking the address of '{}' (to call it through a pointer) is not supported by FTLC yet: call "
                        "it directly",
                   n);
+    if (native_ && !f->body && !f->runtime && !f->cls && !in_runtime()) [[unlikely]]
+        if (Var* v = library_object(f)) return un(ExprKind::Cast, ptr(vt), addr_of(var_ref(v, loc)));
     if (!f->body && !f->use_pos && !unevaluated()) {
         f->use_pos = u32(!in_runtime() ? user_tok_pos() : fn_ && fn_->use_pos ? fn_->use_pos : user_pos_);
         f->used_from = fn_;
@@ -1197,7 +1199,7 @@ Expr* Parser::call_variadic_pointer(Expr* fp, Type* fty, const Vec<Expr*>& args,
     Type* outside = func(fty->base, ThinVec<Type*>(as.begin(), as.end()), false);
     Expr* far = call_dispatcher(dispatcher_for(outside, false), var_ref(f, loc), std::move(away), loc);
     Expr* near = call_dispatcher(dispatcher_for(fty, false), var_ref(f, loc), std::move(here), loc);
-    Expr* test = bin(ExprKind::Ge, int_type, cast(cast(var_ref(f, loc), long_type), ulong_type), int_lit(0x10000, ulong_type, loc));
+    Expr* test = raw_address(cast(var_ref(f, loc), long_type), loc);
     return comma(pre, cond_of({fty->base, test, far, near}, loc));
 }
 
@@ -1690,7 +1692,7 @@ Expr* Parser::fp_wide_call(Expr* id, const Vec<Expr*>& args, bool sse, SrcLoc lo
     return c;
 }
 bool Parser::loads_libraries() const {
-    if (glibc_bridge || !target_loads_libraries) return glibc_bridge;
+    if (glibc_bridge || !target_loads_libraries || native_) return glibc_bridge || native_;
     auto f = runtime_.find("dlsym");
     return f != runtime_.end() && f->second->referenced;
 }
@@ -1730,6 +1732,7 @@ static Type* foreign_word(Type* t) {
     return t->kind == TypeKind::Void || (t->kind != TypeKind::Ref && t->is_float()) ? t : long_type;
 }
 Expr* Parser::callback_address(Expr* fp, SrcLoc loc) {
+    if (native_) return fp;
     return cast(call_func(callback_converter(fp->ty->base), {cast(fp, long_type)}, loc), fp->ty);
 }
 Func* Parser::callback_converter(Type* fty) {
@@ -1848,12 +1851,200 @@ Expr* Parser::fp_raw_call(Func* raw, Func* in, Type* rt, SrcLoc loc, const Var* 
 }
 Stmt* Parser::fp_raw_test(Func* raw, Func* in, Type* rt, SrcLoc loc, const Var* skip) {
     Stmt* s = mk_stmt(StmtKind::If, loc);
-    s->expr = bin(ExprKind::Ge, int_type, cast(var_node(in->params[in->fp_id], long_type, loc), ulong_type),
-                  int_lit(0x10000, ulong_type, loc));
+    s->expr = raw_address(var_node(in->params[in->fp_id], long_type, loc), loc);
     Expr* c = fp_raw_call(raw, in, rt, loc, skip);
     Stmt* r = mk_stmt(StmtKind::Return, loc);
     if (rt->kind == TypeKind::Void) s->body = block_of({expr_stmt(c, loc), r}, loc);
     else r->expr = c, s->body = r;
+    return s;
+}
+// Whether a function pointer is an address of other code than FTLC's
+Expr* Parser::raw_address(Expr* id, SrcLoc loc) {
+    Expr* e = bin(ExprKind::Ge, int_type, cast(id, ulong_type), int_lit(0x10000, ulong_type, loc));
+    if (!native_) return e;
+    Expr* from = bin(ExprKind::Sub, ulong_type, cast(id, ulong_type), int_lit(before_functions, ulong_type, loc));
+    return bin(ExprKind::LogAnd, int_type, e, bin(ExprKind::Ge, int_type, from, int_lit(i64{1} << 32, ulong_type, loc)));
+}
+Expr* Parser::id_key(Expr* id) {
+    if (!native_) return id;
+    Expr* from = bin(ExprKind::Sub, ulong_type, cast(id, ulong_type), int_lit(before_functions, ulong_type, id->loc));
+    return cast(bin(ExprKind::Shr, ulong_type, from, int_lit(std::countr_zero(u64(native_function_size)), int_type, id->loc)), long_type);
+}
+// How Apple's arm64 passes a value: in general registers, as one floating-point register per part, or as an address.
+struct RawPass {
+    enum Kind : u8 { None, Words, Floats, Address } kind = None;
+    u32 part = 0;  // the size of one floating-point part
+    Vec<u32> at;   // the offsets of the parts
+};
+static bool raw_empty(const Type* t) {
+    return t->is_struct() && t->sd->complete && t->sd->fields.empty() && t->sd->unnamed_bits.empty() && t->sd->vbases.empty()
+        && !t->sd->polymorphic && std::ranges::all_of(t->sd->bases, [](const BaseSpec& b) { return raw_empty(b.ty); });
+}
+// FTLC's own classes for types that Apple's compiler builds in: _Float16, __int128, _Complex and vectors
+static bool raw_builtin(const Type* t) { return t->is_struct() && interner().name(t->sd->name).starts_with("__ftl_"); }
+static bool raw_float_parts(const Type* t, u32 off, RawPass& r) {
+    if (raw_builtin(t)) return false;
+    if (t->kind == TypeKind::Array) {
+        for (i64 k = 0; k < t->count; ++k)
+            if (!raw_float_parts(t->base, off + u32(k) * t->base->size, r)) return false;
+        return t->count > 0;
+    }
+    if (t->is_struct()) {
+        if (t->sd->is_union || !t->sd->vbases.empty() || (t->sd->fields.empty() && t->sd->bases.empty())) return false;
+        for (const BaseSpec& b : t->sd->bases)
+            if (!raw_empty(b.ty) && !raw_float_parts(b.ty, off + b.offset, r)) return false;
+        for (const Field& f : t->sd->fields)
+            if (!raw_float_parts(f.ty, off + f.offset, r)) return false;
+        return true;
+    }
+    if (t->kind == TypeKind::Ref || !t->is_float() || t->size > 8 || (r.part && r.part != t->size) || r.at.size() == 4) return false;
+    r.part = t->size, r.at.push_back(off);
+    return true;
+}
+// Whether a floating-point value or a union hides in a class whose parts are not all of one floating-point type
+static bool raw_unclear(const Type* t) {
+    while (t->kind == TypeKind::Array) t = t->base;
+    if (!t->is_struct()) return !t->is_scalar();
+    if (raw_builtin(t)) return true;
+    if (t->sd->is_union) {
+        RawPass r;
+        for (const Field& f : t->sd->fields)
+            if (raw_unclear(f.ty) || raw_float_parts(f.ty, 0, r)) return true;
+        return false;
+    }
+    return (t->sd->fields.empty() && t->sd->bases.empty())
+        || any_of(t->sd->bases, [](const BaseSpec& b) { return !raw_empty(b.ty) && raw_unclear(b.ty); })
+        || any_of(t->sd->fields, [](const Field& f) { return raw_unclear(f.ty); });
+}
+static RawPass raw_pass(const Type* t) {
+    RawPass r;
+    if (t->kind == TypeKind::Ref && !t->copy_in) return r.kind = RawPass::Words, r;
+    if (t->kind == TypeKind::Ref) t = t->base;
+    if (t->is_scalar()) {
+        if (t->size <= 8) r.kind = t->is_float() ? RawPass::Floats : RawPass::Words;
+        if (r.kind == RawPass::Floats) r.part = t->size, r.at.push_back(0);
+        return r;
+    }
+    if (!t->is_struct() || !t->sd->complete) return r;
+    if (raw_builtin(t) || raw_empty(t)) return r;
+    CallCopy copy = copy_for_calls(const_cast<Type*>(t));
+    if (copy != CallCopy::Trivial) return r.kind = copy == CallCopy::Runs ? RawPass::Address : RawPass::None, r;
+    if (t->align > 8) return r;
+    if (raw_float_parts(t, 0, r) && t->size == i64(r.part * r.at.size())) return r.kind = RawPass::Floats, r;
+    r.at.clear(), r.part = 0;
+    if (raw_unclear(t)) return r;
+    return r.kind = t->size > 16 ? RawPass::Address : RawPass::Words, r;
+}
+// Calls an address of other code with the parameters of `in` laid out in memory, for a type that passes a class or more
+// arguments than __ftl_fnptr_raw_wide takes: x0-x7, x8, d0-d7, then the stack. Null when it cannot be passed.
+Stmt* Parser::raw_block_call(Func* in, Type* fty, usize first, usize args_end, Expr* address, Var* va, SrcLoc loc) {
+    constexpr i64 most_varargs = 120;
+    constexpr u32 x8 = 8 * 8, floats_at = 9 * 8, stack_at = 17 * 8;
+    Type* rt = fty->base;
+    RawPass ret;
+    if (rt->kind != TypeKind::Void && (ret = raw_pass(rt)).kind == RawPass::None) return nullptr;
+    Vec<RawPass> how;
+    usize room = stack_at / 8;
+    for (usize i = first; i < args_end; ++i) {
+        const Type* t = in->params[i]->ty;
+        how.push_back(raw_pass(t));
+        if (how.back().kind == RawPass::None) return nullptr;
+        room += 1 + (t->kind == TypeKind::Ref ? t->base : t)->size / 8;
+    }
+    if (va) room += most_varargs;
+    Type* bytes = ptr(char_type);
+    Var* regs = new_temp(array(long_type, i64(room)), loc);
+    auto at = [&](Expr* p, u32 off, Type* t) {
+        return pun(un(ExprKind::Deref, t, cast(bin(ExprKind::Add, bytes, cast(p, bytes), int_lit(off, long_type, loc)), ptr(t))));
+    };
+    auto slot = [&](u32 off, Type* t) { return at(addr_of(var_ref(regs, loc)), off, t); };
+    Expr* seq = nullptr;
+    auto then = [&](Expr* e) { seq = seq ? comma(seq, e) : e; };
+    auto copy = [&](auto to, auto from, u32 n) {
+        for (u32 k = 0; k < n;) {
+            u32 left = n - k;
+            Type* t = left >= 8 ? ulong_type : left >= 4 ? uint_type : left >= 2 ? ushort_type : uchar_type;
+            then(assign(to(k, t), from(k, t)));
+            k += t->size;
+        }
+    };
+    u32 ints = 0, floats = 0, stack = 0;
+    auto on_stack = [&](u32 size, u32 align) {
+        stack = (stack + align - 1) & -align;
+        u32 off = stack_at + stack;
+        stack += size;
+        return off;
+    };
+    for (usize i = first; i < args_end; ++i) {
+        const RawPass& h = how[i - first];
+        Var* p = in->params[i];
+        bool ref = p->ty->kind == TypeKind::Ref;
+        Type* t = ref ? p->ty->base : p->ty;
+        auto part = [&](u32 off, Type* ty) { return at(addr_of(var_ref(p, loc)), off, ty); };
+        if (h.kind == RawPass::Address || (ref && !p->ty->copy_in)) {
+            then(assign(slot(ints < 8 ? 8 * ints++ : on_stack(8, 8), long_type), cast(addr_of(var_ref(p, loc)), long_type)));
+        } else if (h.kind == RawPass::Floats) {
+            Type* ft = h.part == 4 ? float_type : double_type;
+            u32 n = u32(h.at.size());
+            bool fits = floats + n <= 8;
+            u32 mem = fits ? 0 : on_stack(n * h.part, h.part);
+            for (u32 k = 0; k < n; ++k)
+                then(assign(slot(fits ? floats_at + 8 * (floats + k) : mem + k * h.part, ft), part(h.at[k], ft)));
+            floats = fits ? floats + n : 8;
+        } else if (t->is_scalar()) {
+            if (ints < 8) then(assign(slot(8 * ints++, long_type), cast(var_ref(p, loc), long_type)));
+            else {
+                u32 mem = on_stack(t->size, t->size);
+                copy([&](u32 k, Type* ty) { return slot(mem + k, ty); }, part, t->size);
+            }
+        } else {
+            u32 words = (t->size + 7) / 8;
+            bool fits = ints + words <= 8;
+            u32 mem = fits ? 8 * ints : on_stack(8 * words, 8);
+            ints = fits ? ints + words : 8;
+            copy([&](u32 k, Type* ty) { return slot(mem + k, ty); }, part, t->size);
+        }
+    }
+    auto result = [&](u32 off, Type* ty) {
+        return at(var_node(in->params[0], in->params[0]->ty, loc), off, ty);
+    };
+    bool sret = rt->is_aggregate();
+    if (ret.kind == RawPass::Address) then(assign(slot(x8, long_type), cast(var_node(in->params[0], in->params[0]->ty, loc), long_type)));
+    Expr* words = int_lit((stack + 7) / 8, long_type, loc);
+    Stmt* checked = mk_stmt(StmtKind::Empty, loc);
+    if (va) {
+        // variadic arguments go on the stack, a word each
+        auto count = [&] {
+            return un(ExprKind::Deref, long_type, cast(bin(ExprKind::Sub, bytes, var_ref(va, loc), int_lit(8, long_type, loc)), ptr(long_type)));
+        };
+        checked = mk_stmt(StmtKind::If, loc);
+        checked->expr = bin(ExprKind::Gt, int_type, count(), int_lit(most_varargs, long_type, loc));
+        checked->body = expr_stmt(cast(call_func(runtime_func("__ftl_dl_bad_call"), {}, loc), void_type), loc);
+        then(cast(call_func(this->rt("memcpy"), {cast(addr_of(slot(on_stack(0, 8), long_type)), ptr(void_type)), cast(var_ref(va, loc), ptr(void_type)),
+                                           cast(bin(ExprKind::Mul, long_type, count(), int_lit(8, long_type, loc)), ulong_type)}, loc), void_type));
+        words = bin(ExprKind::Add, long_type, words, count());
+    }
+    Vec<Expr*> args{cast(address, long_type), cast(addr_of(var_ref(regs, loc)), ptr(long_type)), words};
+    then(call_func(runtime_func("__ftl_fnptr_raw_block"), std::move(args), loc));
+    if (sret && ret.kind == RawPass::Floats) {
+        Type* ft = ret.part == 4 ? float_type : double_type;
+        for (u32 k = 0; k < ret.at.size(); ++k) then(assign(result(ret.at[k], ft), slot(floats_at + 8 * k, ft)));
+    } else if (sret && ret.kind == RawPass::Words) {
+        copy(result, slot, rt->size);
+    }
+    Stmt* r = mk_stmt(StmtKind::Return, loc);
+    if (!sret && rt->kind != TypeKind::Void)
+        r->expr = slot(ret.kind == RawPass::Floats ? floats_at : 0, rt->kind == TypeKind::Ref ? ptr(rt->base) : rt);
+    return block_of({checked, expr_stmt(cast(seq, void_type), loc), r}, loc);
+}
+Stmt* Parser::fp_raw_block_test(Func* in, Type* fty, usize first, usize args_end, SrcLoc loc) {
+    auto id = [&] { return var_node(in->params[in->fp_id], long_type, loc); };
+    Var* va = fty->variadic ? in->params.back() : nullptr;
+    Stmt* call = raw_block_call(in, fty, first, args_end - (va != nullptr), id(), va, loc);
+    if (!call) return nullptr;
+    Stmt* s = mk_stmt(StmtKind::If, loc);
+    s->expr = raw_address(id(), loc);
+    s->body = call;
     return s;
 }
 bool Parser::build_fp_wide() {
@@ -1930,11 +2121,11 @@ bool Parser::build_fp_wide() {
         if (!w) continue;
         Override in_w(fn_, w);
         Stmt* sw = mk_stmt(StmtKind::Switch, loc);
-        sw->expr = var_node(w->params[0], long_type, loc);
+        sw->expr = id_key(var_node(w->params[0], long_type, loc));
         Stmt* body = mk_stmt(StmtKind::Block, loc);
         for (Func* f : fp_wide_fns_) {
             Stmt* cs = mk_stmt(StmtKind::Case, loc);
-            cs->case_value = func_ids_[f];
+            cs->case_value = id_case(func_ids_[f]);
             sw->list().push_back(cs);
             body->list().push_back(cs);
             Vec<Expr*> a;
@@ -2158,11 +2349,12 @@ bool Parser::build_fn_dispatchers() {
             return upcast(v, cls);
         };
         auto& cls = wrapper_users_[info.wrapper ? wrap_key(info.fty) : sk];
-#if !FTLC_CUDA
-        bool from_data = asm_code_addrs_ || loads_libraries() || fp_raw_.contains(sk);
-#endif
 #if FTLC_CUDA
         bool from_data = asm_code_addrs_ || loads_libraries() || among(raw_keys);
+#else
+        // An address from data may reach this type by way of another function pointer type.
+        bool from_data = asm_code_addrs_ || loads_libraries() || fp_raw_.contains(sk)
+            || (target_os_macos && !fp_raw_.empty() && fp_open_.contains(sk));
 #endif
         bool data_other = data_in && any_of(fp_data_fns_, [&](Func* f) { return vt_key(visible_func_type(f)) != sk; });
         usize to_wide = open ? !fp_wide_fns_.empty() : data_other ? 2 + fp_data_fns_.size() : 0;
@@ -2202,11 +2394,11 @@ bool Parser::build_fn_dispatchers() {
         Var* idv = d->params[d->fp_id];
         Stmt* sw = mk_stmt(StmtKind::Switch, loc);
         Expr* id_e = var_node(idv, long_type, loc);
-        sw->expr = id_e;
+        sw->expr = info.wrapper ? id_e : id_key(id_e);
         Stmt* body = mk_stmt(StmtKind::Block, loc);
         auto add_case = [&](i64 v) {
             Stmt* cs = mk_stmt(StmtKind::Case, loc);
-            cs->case_value = v;
+            cs->case_value = info.wrapper ? v : id_case(v);
             sw->list().push_back(cs);
             body->list().push_back(cs);
         };
@@ -2274,13 +2466,14 @@ bool Parser::build_fn_dispatchers() {
             int ints = 0, floats = 0;
             for (Type* p : info.fty->params) {
                 raw &= word(p);
-                ++(p->kind != TypeKind::Ref && p->is_float() ? floats : ints);
+                bool fp = p->kind != TypeKind::Ref && p->is_float();
+                ++(fp ? floats : ints);
             }
             if (raw && from_data) raw_fn = foreign_call(info.fty);
             raw &= ints <= 5 && floats <= 8;
             i64 span = 0;
             for (Func* f : *all) span = max(span, func_ids_[f]);
-            table = raw && !info.wrapper && all->size() >= fp_table_min && usize(span) <= 32 * all->size() + 256;
+            table = !native_ && raw && !info.wrapper && all->size() >= fp_table_min && usize(span) <= 32 * all->size() + 256;
         }
         d->rare.own().fp_table.clear();
         auto unknown = [](const Func* f) { return !f->body && f->ty->noproto; };
@@ -2330,7 +2523,10 @@ bool Parser::build_fn_dispatchers() {
         auto real_address = [&](Stmt* to) {
             if (raw_fn) to->list().push_back(fp_raw_test(raw_fn, fn_, info.fty->base, loc,
                                                          info.wrapper ? fn_->params[first - 1] : nullptr));
-            else if (loads_libraries())
+            else if (Stmt* s = target_os_macos && from_data && !info.wrapper && (native_ || !info.fty->variadic) && !info.noproto
+                         ? fp_raw_block_test(fn_, info.fty, first, args_end, loc) : nullptr)
+                to->list().push_back(s);
+            else if (loads_libraries() && !native_)
                 to->list().push_back(expr_stmt(cast(call_func(runtime_func("__ftl_foreign_bad_call"),
                     {var_node(fn_->params[d->fp_id], long_type, loc)}, loc), void_type), loc));
         };
@@ -2357,12 +2553,12 @@ bool Parser::build_fn_dispatchers() {
                                                                 info.fty->base->is_float(), loc),
                                                    info.fty->base, loc));
                 Stmt* sw = mk_stmt(StmtKind::Switch, loc);
-                sw->expr = var_node(fn_->params[d->fp_id], long_type, loc);
+                sw->expr = id_key(var_node(fn_->params[d->fp_id], long_type, loc));
                 sw->body = mk_stmt(StmtKind::Block, loc);
                 for (Func* f : fp_data_fns_) {
                     if (vt_key(visible_func_type(f)) == sk) continue;
                     Stmt* cs = mk_stmt(StmtKind::Case, loc);
-                    cs->case_value = func_ids_[f];
+                    cs->case_value = id_case(func_ids_[f]);
                     sw->list().push_back(cs);
                     sw->body->list().push_back(cs);
                     Vec<Expr*> fa;
@@ -2378,6 +2574,8 @@ bool Parser::build_fn_dispatchers() {
                 }
                 to->list().push_back(sw);
             }
+            if (target_os_macos && from_data && !raw_fn && !info.wrapper)
+                to->list().push_back(expr_stmt(cast(call_func(runtime_func("__ftl_dl_bad_call"), {}, loc), void_type), loc));
             if (info.fty->base->kind == TypeKind::Void || sret) return;
             Expr* zero = info.fty->base->kind == TypeKind::Ref ? int_lit(0, ptr(info.fty->base->base), loc)
                                                                : cast(int_lit(0, int_type, loc), info.fty->base);

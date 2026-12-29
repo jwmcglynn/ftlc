@@ -351,7 +351,8 @@ static void place_sections(LowerShared& sh, const Vec<Pair<Var*, u32>>& bounds) 
         obj.align = max(obj.align, al);
         obj.zero &= g.zero, obj.readonly &= g.readonly;
         for (const Global::Reloc& r : g.relocs) obj.relocs.push_back({r.offset + at, r.string_index, r.global_index, r.addend});
-        g.relocs.clear();
+        for (const Global::Bind& b : g.binds) obj.binds.push_back({b.offset + at, b.import, b.addend});
+        g.relocs.clear(), g.binds.clear();
         moved[v->id] = {it->second, at};
         sh.section_at[v] = at;
         v->id = it->second;
@@ -416,9 +417,14 @@ class Lowerer {
             gl.readonly = g->ro_image && !g->tls && !g->lazy_guard && !has_mutable(g->ty);
 #endif
             mod.lazy_guards |= g->lazy_guard;
+            if (g->import()) gl.binds.push_back({0, g->import() - 1}), gl.zero = false;
             for (auto& r : g->crelocs()) {
-                if (r.target && r.target->weak_undef) [[unlikely]] {
-                    u64 v = u64(r.addend);
+                if (r.target && r.target->slot()) [[unlikely]] {
+                    gl.binds.push_back({r.offset, r.target->slot()->import() - 1, r.addend});
+                    continue;
+                }
+                if (r.target && (r.target->weak_undef || r.target->fixed_address())) [[unlikely]] {
+                    u64 v = u64(r.addend + (r.target->fixed_address() ? r.target->const_value : 0));
                     std::memcpy(gl.data.data() + r.offset, &v, target_ptr_size);
                     continue;
                 }
@@ -427,6 +433,7 @@ class Lowerer {
                 );
                 if (!r.target) mod.string_used[r.string_index] = true;
             }
+            gl.readonly &= gl.binds.empty();
         }
         if (!prog.section_vars.empty()) place_sections(sh, bounds);
         LoweredRefs top;
@@ -462,11 +469,17 @@ class Lowerer {
         Vec<u32> work;
         Vec<Pair<Func*, Func*>> undefined;
         Vec<Pair<const Var*, Func*>> undefined_vars;
+        Vec<Pair<u32, i64>> only_named;
         Func* user = prog.main;
         auto reach = [&](const LoweredRefs& r) {
             for (const Var* v : r.undefined) undefined_vars.push_back({v, user});
             for (u32 nd : r.nodes) {
                 if (seen[nd]) continue;
+                if (!prog.entry_address.empty() && !sh.node[nd].f->body)
+                    if (auto it = prog.entry_address.find(user); it != prog.entry_address.end() && !prog.library_calls.contains(sh.node[nd].f)) {
+                        only_named.push_back({nd, it->second});
+                        continue;
+                    }
                 seen[nd] = 1;
                 if (!sh.node[nd].f->body) {
                     undefined.push_back({sh.node[nd].f, user});
@@ -501,6 +514,13 @@ class Lowerer {
         if (Cuda::device()) add_device_links(prog, mod);
 #endif
         if (!undefined_vars.empty() && opts.link) report_undefined_vars(undefined_vars);
+        for (auto [nd, address] : only_named) {
+            if (seen[nd]) continue;
+            // A shared library could call it, if the program does more with it than to name it in an unused constant.
+            seen[nd] = 1;
+            if (has_address(mod, address)) undefined.push_back({sh.node[nd].f, nullptr});
+            else sh.node[nd].irf->undefined = true;
+        }
         UnorderedSet<const Func*> uncallable;
         if (!undefined.empty()) uncallable = never_taken(sh, mod, seen, undefined);
         for (auto [g, u] : undefined) {
@@ -513,6 +533,10 @@ class Lowerer {
             irf->undefined = true;
             if (g->runtime && target_host_function(irf->name)) continue;
             if (elsewhere(irf)) continue;
+            if (auto it = prog.library_calls.find(g); it != prog.library_calls.end()) {
+                mod.library_calls[irf] = it->second;
+                continue;
+            }
             opts.undefined->push_back({g, u, irf});
         }
         if (opts.debug) {
@@ -545,6 +569,9 @@ class Lowerer {
         mod.fn_ids = prog.fn_ids;
 #if FTLC_CUDA
         if (!prog.fn_by_number.empty()) find_used_numbers(prog, mod);
+#else
+        mod.imports = std::move(prog.imports), mod.native_entries = prog.native_entries;
+        mod.libraries = parse_setup.libraries;
 #endif
         mod.coroutines = prog.has_coroutines;
         mod.gnu_vectors = prog.gnu_vectors;
@@ -586,6 +613,27 @@ class Lowerer {
             return l;
         return SrcLoc{l.line, u32(k + 1)};
     }
+    // Whether the code or the data that it uses has this number
+    static bool has_address(const Module& m, i64 address) {
+        Vec<u8> live(m.globals.size(), 0);
+        Vec<i64> work;
+        auto use = [&](i64 g) {
+            if (g >= 0 && !live[usize(g)]) live[usize(g)] = 1, work.push_back(g);
+        };
+        for (const Function* f : m.funcs)
+            for (const Block* b : f->blocks)
+                for (const Inst* i : b->insts) {
+                    if (i->is_const(address)) return true;
+                    if (i->op == Op::GlobalAddr) use(i->imm);
+                }
+        StringView bytes(reinterpret_cast<const char*>(&address), sizeof address);
+        while (!work.empty()) {
+            const Global& g = m.globals[usize(take_back(work))];
+            if (StringView(reinterpret_cast<const char*>(g.data.data()), g.data.size()).contains(bytes)) return true;
+            for (const Global::Reloc& r : g.relocs) use(r.global_index);
+        }
+        return false;
+    }
     static bool calls_by_id(const Func* f) { return f->dispatcher || f->fp_thunk || f->fp_wide; }
 
     static UnorderedSet<const Func*> never_taken(LowerShared& sh, const Module& mod, const Vec<u8>& seen,
@@ -610,10 +658,12 @@ class Lowerer {
             });
         };
         for (usize k = 0; k < prog.fn_by_id.size(); ++k)
-            if (out.contains(prog.fn_by_id[k]) && !idle(prog.fn_by_id[k])) ids[prog.first_fn_id + i64(k)] = prog.fn_by_id[k];
 #if FTLC_CUDA
+            if (out.contains(prog.fn_by_id[k]) && !idle(prog.fn_by_id[k])) ids[prog.first_fn_id + i64(k)] = prog.fn_by_id[k];
         for (const auto& [number, g] : prog.fn_by_number)
             if (out.contains(g.f) && !idle(g.f)) ids[number] = g.f;
+#else
+            if (out.contains(prog.fn_by_id[k]) && !idle(prog.fn_by_id[k])) ids[prog.first_fn_id + i64(k) * prog.fn_id_step] = prog.fn_by_id[k];
 #endif
         auto taken = [&](i64 v) {
             if (auto it = ids.find(v); it != ids.end()) out.erase(it->second), ids.erase(it);
@@ -705,6 +755,13 @@ class Lowerer {
         StringView file = StringView(where).substr(0, where.rfind(':'));
         file = file.substr(file.rfind('/') + 1);
         usize dot = file.rfind('.');
+        LinkLibraries* libraries = target_os_macos && !best && !g->runtime && !g->cls ? parse_setup.libraries : nullptr;
+        if constexpr (target_os_macos)
+            if (libraries && libraries->only_in_system(name)) {
+                diag_help("the system's C library has a function of this name: -lSystem links it, next to FTLC's own C library");
+                dot = StringView::npos;
+            }
+        if (libraries && libraries->given) dot = StringView::npos;
         if (!best && !g->runtime && dot != StringView::npos && file.substr(dot + 1).starts_with('h'))
             diag_help("if a library defines it, add the library's sources to the command (FTLC does not link prebuilt "
                       "libraries)");
@@ -921,6 +978,9 @@ class Lowerer {
 #if FTLC_CUDA
         if (!prog_.managed.empty()) [[unlikely]]
             if (Inst* at = managed_addr(v)) return at;
+#else
+        if (v->slot()) [[unlikely]] return load(Types::long_type, global_addr(v->slot()->id));
+        if (v->fixed_address()) [[unlikely]] return iconst(v->const_value, ptr_ty);
 #endif
         return sh_.section_at.empty() ? global_addr(v->id) : section_addr(v);
     }
@@ -2852,6 +2912,8 @@ class Lowerer {
     Inst* addr(Expr* e) {
         switch (e->kind) {
             case ExprKind::Var:
+                if (e->var->slot() || e->var->fixed_address()) [[unlikely]]
+                    return var_addr(e->var);
                 if (e->var->weak_undef) [[unlikely]]
                     return iconst(0, ptr_ty);
                 if (e->var->undefined && !names_statics(e->var->ty)) [[unlikely]]

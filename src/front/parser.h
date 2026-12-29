@@ -5,6 +5,7 @@
 #include "front/ast.h"
 #include "front/lexer.h"
 #include "ir/passes.h"
+#include "support/libraries.h"
 
 namespace Ftl {
 
@@ -33,6 +34,7 @@ struct ParseSetup {
     usize c_lib_begin = 0, c_lib_end = 0;
     bool object = false;  // one file, for a link that takes it for what it defines
     bool main_optional = false;
+    LinkLibraries* libraries = nullptr;  // of a link for macOS
 };
 extern ParseSetup parse_setup;
 

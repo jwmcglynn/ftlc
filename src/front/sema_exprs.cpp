@@ -284,7 +284,11 @@ Expr* Parser::call(Func* f, Vec<Expr*> args, SrcLoc loc) {
                 }
         args[i] = i < ps.size() ? convert_arg(args[i], ps[i]) : promote_vararg(args[i]);
     }
-    if (packs_varargs(f) && !unevaluated()) args = pack_varargs(std::move(args), ps.size(), loc);
+    if (packs_varargs(f) && !unevaluated()) {
+        for (usize k = ps.size(); native_ && !f->body && !f->runtime && !f->dispatcher && k < args.size(); ++k)
+            if (!args[k]->ty->is_scalar()) class_varargs_.try_emplace(f, args[k]->loc);
+        args = pack_varargs(std::move(args), ps.size(), loc, native_ && !f->runtime);
+    }
     if (e->b && !temps_.empty()) {
         note_exc_first();
         usize outer = 0, from = 0;
@@ -406,7 +410,8 @@ Expr* Parser::immediate_call(Expr* e) {
     return e;
 }
 
-Vec<Expr*> Parser::pack_varargs(Vec<Expr*> args, usize fixed, SrcLoc loc) {
+// With `counted`, the word before the arguments has the number of words: a call of a shared library's function copies them.
+Vec<Expr*> Parser::pack_varargs(Vec<Expr*> args, usize fixed, SrcLoc loc, bool counted) {
     usize extra = args.size() > fixed ? args.size() - fixed : 0;
     usize nslots = extra;
     for (usize j = 0; j < extra; ++j) {
@@ -422,7 +427,7 @@ Vec<Expr*> Parser::pack_varargs(Vec<Expr*> args, usize fixed, SrcLoc loc) {
         if (is_ld(t) || ((t->kind == TypeKind::Ptr || t->kind == TypeKind::Array) && t->base && is_ld(t->base)))
             ld_used_ = true;
     }
-    Var* slots = new_temp(array(long_type, i64(nslots ? nslots : 1)), loc);
+    Var* slots = new_temp(array(long_type, i64(counted ? nslots + 1 : nslots ? nslots : 1)), loc);
     bool effects = false;
     for (usize j = 0; j < extra; ++j) effects |= !is_pure(args[fixed + j]);
 #if FTLC_CUDA
@@ -430,8 +435,8 @@ Vec<Expr*> Parser::pack_varargs(Vec<Expr*> args, usize fixed, SrcLoc loc) {
 #else
     bool reversed = target_args_right_to_left && effects && !in_runtime();
 #endif
-    Expr* all = nullptr;
-    for (usize j = 0, at = 0; j < extra; ++j, ++at) {
+    Expr* all = counted ? assign(index(var_ref(slots, loc), int_lit(0, long_type), loc), int_lit(i64(nslots), long_type, loc)) : nullptr;
+    for (usize j = 0, at = counted; j < extra; ++j, ++at) {
         Expr *x = args[fixed + j], *seq = nullptr;
         Expr* slot = pun(index(var_ref(slots, loc), int_lit(i64(at), long_type), loc));
         if ((is_sf(x->ty) && x->ty->size == 16) || is_i128(x->ty)) {
@@ -471,6 +476,7 @@ Vec<Expr*> Parser::pack_varargs(Vec<Expr*> args, usize fixed, SrcLoc loc) {
     }
     args.resize(fixed);
     Expr* p = cast(decay(var_ref(slots, loc)), ptr(char_type));
+    if (counted) p = bin(ExprKind::Add, ptr(char_type), p, int_lit(8, long_type, loc));
     args.push_back(comma(all, p));
     return args;
 }
