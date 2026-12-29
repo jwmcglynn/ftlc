@@ -2470,6 +2470,34 @@ struct RegionMover {
         for (; next < at.size() && at[next].first <= from; ++next) at[next].first = u32(to);
     }
 };
+// Drops the arguments that 'Box<T>::~Box<T>()' repeats: a destructor's name is the class's name alone.
+static void plain_destructor_names(LexResult& lx, usize from) {
+    Vec<Token>& t = lx.tokens;
+    usize w = from;
+    RegionMover regions{lx.pragma_targets};
+    while (regions.next < lx.pragma_targets.size() && lx.pragma_targets[regions.next].first < from) ++regions.next;
+    for (usize k = from; k < t.size(); ++k) {
+        regions.move(k, w);
+        if (w != k) t[w] = t[k];
+        ++w;
+        if (t[k].kind != Tok::Lt || w < from + 4 || t[w - 2].kind != Tok::Ident || t[w - 3].kind != Tok::Tilde
+            || t[w - 4].kind != Tok::ColonColon)
+            continue;
+        usize e = k;
+        for (int d = 0, in = 0; e < t.size() && t[e].kind != Tok::Semi && t[e].kind != Tok::LBrace; ++e) {
+            in += (t[e].kind == Tok::LParen) - (t[e].kind == Tok::RParen);
+            if (!in) d += (t[e].kind == Tok::Lt) - (t[e].kind == Tok::Gt) - 2 * (t[e].kind == Tok::Shr);
+            if (d <= 0) break;
+        }
+        if (e + 1 >= t.size() || t[e].kind == Tok::Semi || t[e].kind == Tok::LBrace || t[e + 1].kind != Tok::LParen) continue;
+        --w;
+        k = e;
+    }
+    regions.move(SIZE_MAX, w);
+    if (w < t.size()) lx.marks = {};
+    t.resize(w);
+}
+
 // Apple's blocks as C++: 'R (^name)(A)' is a pointer to a function with a first parameter that nothing can pass, which
 // keeps it apart from pointers to functions, and '^(A) { ... }' is a lambda that __ftl_block_maker lays out as a block.
 static void rewrite_blocks(LexResult& lx, usize from) {
@@ -2684,6 +2712,7 @@ static Parser* last_parser = nullptr;
 #endif
 Program parse(LexResult& lx, usize user_start, bool cxx) {
     Types::init();
+    if (cxx) plain_destructor_names(lx, user_start);
 #if FTLC_CUDA
     if (lx.openmp) OpenMP::rewrite_tokens(lx, user_start, cxx, parse_setup.unit_langs);
     if (Cuda::on() && !Cuda::rewrite_tokens(lx, user_start)) {
