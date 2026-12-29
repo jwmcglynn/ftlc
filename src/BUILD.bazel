@@ -1,0 +1,136 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+
+# Builds the compiler from source: the regular compiler builds a first one, which then builds the one to use. That one
+# does not depend on the compiler that Bazel started with.
+
+package(default_visibility = ["//visibility:private"])
+
+_HOSTS = {
+    "linux_arm64": ("a64-linux", "-DFTL_ARCH_A64 -DFTL_OS_LINUX -fsigned-char"),
+    "linux_x86_64": ("x64-linux", "-DFTL_ARCH_X64 -DFTL_OS_LINUX"),
+    "macos_arm64": ("a64-macos", "-DFTL_ARCH_A64 -DFTL_OS_MACOS"),
+}
+
+_TARGET = select({"//bazel:{}_host".format(host): target for host, (target, _) in _HOSTS.items()})
+
+_FLAGS = select({"//bazel:{}_host".format(host): flags for host, (_, flags) in _HOSTS.items()})
+
+# Optimizing the first compiler would take longer than it saves. Bazel does not know of #embed, so the first compiler
+# includes the library image as text.
+_COPTS = [
+    "-DFTLC_IMAGE_AS_TEXT",
+    "-std=c++23",
+    "-O0",
+    "-w",
+    "-fexceptions",
+] + select({"//bazel:{}_host".format(host): flags.split(" ") for host, (_, flags) in _HOSTS.items()})
+
+filegroup(
+    name = "files",
+    srcs = glob(
+        ["**"],
+        exclude = ["BUILD.bazel"],
+    ),
+)
+
+cc_library(
+    name = "sources",
+    includes = ["."],
+    textual_hdrs = [":files"],
+)
+
+cc_library(
+    name = "generated",
+    includes = ["gen"],
+    textual_hdrs = [
+        ":embed_runtime",
+        ":embed_library",
+    ],
+)
+
+cc_library(
+    name = "generated_runtime",
+    includes = ["gen"],
+    textual_hdrs = [":embed_runtime"],
+)
+
+cc_binary(
+    name = "mkembed",
+    srcs = ["tools/mkembed.cpp"],
+    copts = _COPTS,
+    deps = [":sources"],
+)
+
+genrule(
+    name = "embed_runtime",
+    srcs = [":files"],
+    outs = [
+        "gen/ftlc_src_digest.h",
+        "gen/runtime_embed.cpp",
+    ],
+    cmd = "$(execpath :mkembed) $$(dirname $(execpath unity.cpp)) $(RULEDIR)/gen " + _TARGET,
+    tools = [
+        "unity.cpp",
+        ":mkembed",
+    ],
+)
+
+cc_binary(
+    name = "mkimage",
+    srcs = ["tools/mkimage.cpp"],
+    copts = _COPTS,
+    deps = [
+        ":generated_runtime",
+        ":sources",
+    ],
+)
+
+genrule(
+    name = "embed_library",
+    srcs = [":files"],
+    outs = [
+        "gen/libimage_embed.cpp",
+        "gen/libimage_embed_literal.inc",
+    ],
+    cmd = """
+        top=$$PWD
+        cd $$(dirname $(execpath unity.cpp))/..
+        $$top/$(execpath :mkimage) $$top/$(RULEDIR)/gen/libimage.bin $$top/$(RULEDIR)/gen/libimage_embed.cpp
+    """,
+    tools = [
+        "unity.cpp",
+        ":mkimage",
+    ],
+)
+
+cc_binary(
+    name = "first_compiler",
+    srcs = ["unity.cpp"],
+    copts = _COPTS,
+    linkopts = select({
+        "@platforms//os:linux": ["-lpthread"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        ":generated",
+        ":sources",
+    ],
+)
+
+genrule(
+    name = "compiler",
+    srcs = [
+        "gen/ftlc_src_digest.h",
+        "gen/libimage_embed.cpp",
+        "gen/libimage_embed_literal.inc",
+        "gen/runtime_embed.cpp",
+        "unity.cpp",
+        ":files",
+    ],
+    outs = ["ftlc"],
+    cmd = "FTLC_NOCACHE=1 FTLC_JOBS=2 $(execpath :first_compiler) -std=c++23 -O3 -w -DFTLC_IMAGE_AS_TEXT " + _FLAGS +
+          " -I$$(dirname $(execpath unity.cpp)) -I$(RULEDIR)/gen $(execpath unity.cpp) -o $@",
+    executable = True,
+    tools = [":first_compiler"],
+    visibility = ["//visibility:public"],
+)

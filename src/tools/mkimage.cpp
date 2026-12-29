@@ -48,7 +48,7 @@ int main(int argc, char** argv) {
     cpp += "extern const char lib_image[];\nextern const unsigned long lib_image_size;\n";
     cpp += "const unsigned long lib_image_size = " + std::to_string(img.size()) + "UL;\n";
     cpp += "constexpr unsigned long long lib_image_layout = " + std::to_string(Ftl::layout_hash) + "ULL;\n}\n";
-    cpp += "#if defined(__has_embed)\n#if __has_embed(\"" + base + "\")\n";
+    cpp += "#if defined(__has_embed) && !defined(FTLC_IMAGE_AS_TEXT)\n#if __has_embed(\"" + base + "\")\n";
     cpp += "#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wnarrowing\"\n";
     cpp += "#if defined(__clang__)\n#pragma clang diagnostic ignored \"-Wc23-extensions\"\n#endif\n";
     cpp += "namespace Ftl {\nconst char lib_image[] = {\n#embed \"" + base + "\"\n};\n}\n";

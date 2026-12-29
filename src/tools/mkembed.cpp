@@ -61,7 +61,8 @@ int main(int argc, char** argv) {
 #endif
         std::vector<fs::path> files;
         for (const auto& entry : fs::recursive_directory_iterator(src))
-            if (entry.is_regular_file() && !entry.path().filename().string().contains(".extracted"))
+            if (entry.is_regular_file() && !entry.path().filename().string().contains(".extracted")
+                && entry.path().filename() != "BUILD.bazel")
                 files.push_back(entry.path().lexically_relative(src));
         std::sort(files.begin(), files.end());
         string lines;
