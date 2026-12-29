@@ -10,6 +10,8 @@
 #include "front/libimage.h"
 #if FTLC_CUDA
 #include "front/openmp.h"
+#else
+#include "support/carried.h"
 #endif
 #include "support/parallel.h"
 #include "support/scan.h"
@@ -139,6 +141,13 @@ bool read_whole(const char* path, char* to, usize n, String& stamp) {
 StringView read_included_file(const char* path, String& owned) {
 #if FTLC_CUDA
     if (const Ftl::Own::File* f = Ftl::Own::file(path)) return StringView(f->text, f->size);
+#else
+    if (const Ftl::Carried::File* f = Ftl::Carried::find(path)) {
+        // Includes are read before their conditions are known, so this one may be in a group that is skipped.
+        if (!f->text_known) return owned = "#error '" + String(path) + "' is not in the objects: no compile included it\n";
+        usize b = bom_size(f->text.data(), f->text.size());
+        return StringView(f->text).substr(b);
+    }
 #endif
     StringView got;
     if (read_small_file(path, [&](usize n) {
@@ -166,6 +175,9 @@ String canonical_path(const String& path) {
     if (const Ftl::Cuda::EmbeddedFile* f = Ftl::Cuda::embedded_file(path))
         return String(Ftl::Cuda::embedded_root) + f->name;
     if (path.starts_with(Ftl::Cuda::embedded_root)) return path;
+#else
+    if (const Ftl::Carried::File* f = Ftl::Carried::find(path)) return f->id;
+    if (Ftl::Carried::only) return Ftl::Carried::normal(path);
 #endif
     String s = Ftl::real_path(path.c_str());
     if (s.empty()) {
@@ -184,12 +196,15 @@ String file_id(const String& path, usize* size = nullptr, int at = -1, const cha
         return f ? "own:" + String(f->name) : "";
     }
 #endif
+    if (const Ftl::Carried::File* f = Ftl::Carried::find(path)) return f->id;
+    if (Ftl::Carried::only) return "";
     struct stat st;
     bool found = at != -2 && (at >= 0 ? fstatat(at, rel, &st, 0) : stat(path.c_str(), &st)) == 0;
     bool tracked = Ftl::Track::on();
     String observed, id = found ? Ftl::Track::file_identity(st, tracked ? &observed : nullptr) : String();
     if (tracked) Ftl::Track::add(Ftl::Track::File, path, std::move(observed));
     if (id.empty()) return id;
+    if (Ftl::Carried::existing) Ftl::Carried::existing->push_back(path);
     if (size && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size < (i64{1} << 31)) *size = usize(st.st_size);
     return id;
 }
@@ -273,7 +288,7 @@ struct IncludeFiles {
 #else
             if (String path = dir + n; exists(path)) return path;
 #endif
-        bool skip = dirs.size() > 1 && !Ftl::Track::on();
+        bool skip = dirs.size() > 1 && !Ftl::Track::on() && !Ftl::Carried::only;
 #if FTLC_CUDA
         for (usize k = max(usize(max(from, 0)), angle ? quote_dirs : 0); k < dirs.size(); ++k) {
             if (library && (installed(dirs[k]) || dirs[k].starts_with(Ftl::Cuda::embedded_root))) break;

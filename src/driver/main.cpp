@@ -20,6 +20,7 @@
 #include "plugin/load.h"
 #include "front/parser.h"
 #include "ir/lower.h"
+#include "support/carried.h"
 #include "support/parallel.h"
 #include "support/scan.h"
 #include "support/track.h"
@@ -283,6 +284,7 @@ struct Options {
     String predefs;
     Vec<Pair<String, String>> macro_prefix_map;
     String debug_dir;
+    Vec<Pair<usize, usize>> optional_inputs;  // from --start-lib to --end-lib
     u64 isa = 0;
     u64 max_memory = 0;
     i64 c_stdc_version = 202311;
@@ -299,7 +301,7 @@ struct Options {
     u32 system_from = 0;
     bool explicit_static = false;
     bool no_glibc_bridge = false;
-    bool relative_paths = false;
+    bool relative_paths = false, embed_headers = false;
     bool level_default = false;
     bool level_given = false;
     bool deps_only = false;
@@ -1140,11 +1142,18 @@ Options parse_args(int argc, char** argv) {
             (n == 7 ? o.quote_dirs : n == 8 ? o.system_dirs : o.after_dirs)
                 .push_back(a.size() > n ? a.substr(n) : String(argv[++i]));
         }
-        else if (a.starts_with("-Wl,") || a.starts_with("-Wa,")) {
 #if FTLC_CUDA
+        else if (a.starts_with("-Wl,") || a.starts_with("-Wa,")) {
             const bool cuda_link = takes_nvcc_link_words(a, argc, argv);
             if (cuda_link)
                 while (i + 1 < argc && StringView(argv[i + 1]).starts_with("-Wl,")) a += String(argv[++i] + 3);
+#else
+        else if (a == "-Wl,--start-lib") o.optional_inputs.push_back({o.inputs.size(), ~usize{0}});
+        else if (a == "-Wl,--end-lib") {
+            if (o.optional_inputs.empty() || o.optional_inputs.back().second != ~usize{0})
+                option_error("'%s': there is no --start-lib before it", a.c_str());
+            o.optional_inputs.back().second = o.inputs.size();
+        } else if (a.starts_with("-Wl,") || a.starts_with("-Wa,")) {
 #endif
             for (usize at = 4, e, v; a[2] == 'l' && at < a.size(); at = e + 1) {
                 e = min(a.find(',', at), a.size()), v = at + 2;
@@ -1271,7 +1280,8 @@ Options parse_args(int argc, char** argv) {
             if (!*n || !std::all_of(n, n + std::strlen(n), [](char ch) { return ch >= '0' && ch <= '9'; }))
                 option_error("'%s': expected a number of errors", a.c_str());
             Ftl::diag_set_error_limit(std::atoi(n));
-        } else if (a.starts_with("-ffile-compilation-dir=")) {
+        } else if (a == "-fembed-headers" || a == "-fno-embed-headers") o.embed_headers = a[2] == 'e';
+        else if (a.starts_with("-ffile-compilation-dir=")) {
             if (a.substr(a.find('=') + 1) != ".") option_error("'%s': only '.' is supported", a.c_str());
             o.relative_paths = true, o.debug_dir = ".";
         } else if (a.starts_with("-fdebug-compilation-dir=")) o.debug_dir = a.substr(a.find('=') + 1);
@@ -2241,11 +2251,13 @@ struct Unit {
     Vec<Pair<String, String>> macro_prefix_map;
     String debug_dir;
     Vec<String> headers;
+    Vec<String> texts;    // with -fembed-headers: what each of `headers` holds
+    Vec<String> present;  // and the files that __has_include found, but nothing read
     String defs, undefs;
     u32 quote_count = 0;
     u32 after_count = 0;
     int opt_level = 0;
-    bool c_before_c23 = false, gnu89_inline = false, zmm = false;
+    bool carries = false, c_before_c23 = false, gnu89_inline = false, zmm = false;
     u8 contracts = 0;
     bool fresh = false;
     i8 x87_long_double = 0;
@@ -2491,7 +2503,7 @@ Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* d
     if (dirs) u.include_dirs = *dirs;
     else
         for (const String& d : opt.include_dirs)
-            u.include_dirs.push_back(opt.relative_paths ? recorded_path(opt, d) : absolute_spelling(d));
+            u.include_dirs.push_back(opt.relative_paths || opt.embed_headers ? recorded_path(opt, d) : absolute_spelling(d));
     u.quote_count = opt.quote_count, u.after_count = opt.after_count;
     Options::Lang lang = input_lang(opt, in, k);
     u.cxx = lang == Options::Lang::Cxx;
@@ -2555,7 +2567,12 @@ String serialize_unit(const Unit& u) {
     if (u.quote_count) put_field(out, "quotedirs", std::to_string(u.quote_count));
     if (u.after_count) put_field(out, "afterdirs", std::to_string(u.after_count));
     put_field(out, "predefs", u.predefs);
-    for (const String& h : u.headers) put_field(out, "header", h);
+    if (u.carries) put_field(out, "carries", "1");
+    for (usize k = 0; k < u.headers.size(); ++k) {
+        put_field(out, "header", u.headers[k]);
+        if (u.carries) put_field(out, "text", u.texts[k]);
+    }
+    for (const String& p : u.present) put_field(out, "present", p);
 #if FTLC_CUDA
     if (!host) put_field(out, "defs", u.defs), put_field(out, "undefs", u.undefs);
 #else
@@ -2627,6 +2644,9 @@ bool deserialize_unit(StringView in, Unit& u) {
         else if (key == "predefs") u.predefs = std::move(v);
         else if (key == "source") u.src = std::move(v);
         else if (key == "header") u.headers.push_back(std::move(v));
+        else if (key == "carries") u.carries = true;
+        else if (key == "text") u.texts.push_back(std::move(v));
+        else if (key == "present") u.present.push_back(std::move(v));
         else if (key == "defs") u.defs = std::move(v), u.summarized = true;
         else if (key == "undefs") u.undefs = std::move(v);
 #if FTLC_CUDA
@@ -2842,6 +2862,27 @@ void drop_members(Vec<Unit>& units) {
     units.resize(w);
 }
 
+// The hashes of the headers that were read from the disk for objects that do not carry theirs, by normalized name
+static UnorderedMap<String, u64> disk_headers;
+
+void carry_headers(Unit& u, const String& object) {
+    if (u.texts.size() != u.headers.size()) Ftl::fatal("'%s' is damaged: compile it again", object.c_str());
+    for (usize k = 0; k < u.headers.size(); ++k) {
+        usize sp = u.headers[k].find(' ');
+        String name = Ftl::Carried::normal(StringView(u.headers[k]).substr(sp + 1));
+        u64 hash = std::strtoull(u.headers[k].c_str(), nullptr, 16);
+        Ftl::Carried::File& f = Ftl::Carried::files[name];
+        auto disk = disk_headers.find(name);
+        if ((f.text_known && f.hash != hash) || (disk != disk_headers.end() && disk->second != hash))
+            Ftl::fatal("'%s' was compiled with another '%s' than an object before it: compile them again",
+                       object.c_str(), name.c_str());
+        if (!f.text_known) f.text = std::move(u.texts[k]), f.hash = hash, f.text_known = true, f.id = name;
+    }
+    for (const String& p : u.present)
+        if (auto [it, fresh] = Ftl::Carried::files.try_emplace(Ftl::Carried::normal(p)); fresh) it->second.id = it->first;
+    u.texts.clear();
+}
+
 #if FTLC_CUDA
 void read_objects(const char* path, Vec<Unit>& units, bool runtime, bool whole) {
 #else
@@ -2880,13 +2921,17 @@ void read_objects(const char* path, Vec<Unit>& units, bool runtime = false) {
         u.object = what;
         u.member = d.starts_with("!<") && !whole;
 #else
+        if (u.carries) carry_headers(u, what);
         static UnorderedMap<String, u64> hashes;
         for (const String& h : u.headers) {
+            if (u.carries) break;
             String file = h.substr(h.find(' ') + 1);
             auto [it, fresh] = hashes.try_emplace(file, 0);
+            if (const Ftl::Carried::File* f = Ftl::Carried::find(file); f && f->text_known) it->second = f->hash, fresh = false;
             if (fresh && !file_exists(file))
                 Ftl::fatal("'%s' was compiled with '%s', which is gone: compile it again", what.c_str(), file.c_str());
             if (fresh) it->second = Ftl::fnv1a(read_file(file.c_str()));
+            disk_headers[Ftl::Carried::normal(file)] = it->second;
             if (std::strtoull(h.c_str(), nullptr, 16) != it->second)
                 Ftl::fatal("'%s' changed after '%s' was compiled: compile it again", file.c_str(), what.c_str());
         }
@@ -2960,7 +3005,7 @@ void resolve_forced(String& forced, IncludeFiles& inc, bool cxx, bool relative) 
         String name = forced.substr(q, e - q), found;
         auto is_file = [](const String& f) {
             struct stat st;
-            return stat(f.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+            return Ftl::Carried::find(f) || (!Ftl::Carried::only && stat(f.c_str(), &st) == 0 && S_ISREG(st.st_mode));
         };
         if (relative && name.starts_with("./") && is_file(name)) found = name.substr(2);
         else found = inc.resolve_include(name, false, "");
@@ -4032,6 +4077,28 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                     std::snprintf(hex, sizeof hex, "%016llx ", static_cast<unsigned long long>(Ftl::fnv1a(read_file(h.c_str()))));
                     u.headers.push_back(hex + recorded_path(opt, h));
                 }
+        if (opt.embed_headers) {
+            u.carries = true;
+            UnorderedSet<String> names;
+            UnorderedMap<String, usize> read;
+            Vec<String> found = std::move(*Carried::existing);
+            Carried::existing = nullptr;
+            for (usize k = 0; k < u.headers.size(); ++k) {
+                String file = u.headers[k].substr(u.headers[k].find(' ') + 1);
+                u.texts.push_back(read_file(file.c_str()));
+                names.insert(Carried::normal(file)), read.try_emplace(file_id(file), k);
+            }
+            std::ranges::sort(found);
+            for (const String& f : found) {
+                String p = Carried::normal(recorded_path(opt, f));
+                if (p == Carried::normal(u.path) || !names.insert(p).second) continue;
+                // a second name of a header that was read: the compile did not read it again
+                if (auto it = read.find(file_id(f)); it != read.end()) {
+                    u.texts.push_back(u.texts[it->second]);
+                    u.headers.push_back(u.headers[it->second].substr(0, 17) + p);
+                } else u.present.push_back(std::move(p));
+            }
+        }
 #if FTLC_CUDA
         note_for_link(u, inc, user_map);
 #endif
@@ -4951,6 +5018,8 @@ int compile_main(Options& opt) {
         if (opt.output_set && sources.size() > 1 && !opt.syntax_only)
             usage("cannot specify '-o' with '-c' and several files", nullptr);
         auto one = [&](const char* in) {
+            static Vec<String> existing;
+            if (opt.embed_headers) Ftl::Carried::existing = &existing;
             String out = opt.output_set ? opt.output : source_stem(in) + ".o";
 #if FTLC_CUDA
             if (opt.cuda || is_cuda_path(in)) return compile_cuda_object(opt, in, out.c_str(), sources.size() == 1);
@@ -5064,13 +5133,21 @@ int compile_main(Options& opt) {
         if (year) Ftl::diag_set_cxx_std(year);
 #else
         if (!is_object_path(in)) units.push_back(unit_from_source(opt, in, &opt.include_dirs, k)), units.back().fresh = sources = true;
-        else if (first_mention(in)) read_objects(in, units);
+        else if (first_mention(in)) {
+            usize first = units.size();
+            read_objects(in, units);
+            for (auto [from, to] : opt.optional_inputs)
+                if (k >= from && k < to)
+                    for (usize u = first; u < units.size(); ++u) units[u].member = true;
+        }
 #endif
     }
 #if FTLC_CUDA
     if (std::ranges::any_of(units, cuda_unit)) return opt.cuda = true, compile_cuda(opt);
     if (!missing_lib.empty()) no_library(missing_lib);
 #else
+    if (!Ftl::Carried::files.empty()) Ftl::Carried::settle();
+    Ftl::Carried::only = !units.empty() && std::ranges::all_of(units, &Unit::carries);
     select_members(units);
 #endif
     if (opt.level_default) {
