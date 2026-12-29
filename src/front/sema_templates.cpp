@@ -3129,6 +3129,16 @@ void Parser::type_key_to(Type* t, String& k) {
         return;
     }
     if (const EnumDef* d = t->is_enum ? enum_def(t) : nullptr; d && !d->key.empty()) {
+        if (link_keys_) {
+            // The key of an enumeration depends on the ones before it in the file.
+            if (d->cls) type_key_to(d->cls, k), k += "::";
+            else ns_prefix_to(d->ns, k);
+            usize scope = d->key.rfind("::");
+            String own = d->key.substr(scope == String::npos ? 0 : scope + 2);
+            k += own.substr(0, own.find('#'));
+            if (d->anon && !d->scope.empty()) k += '.', k += interner().name(d->scope[0].first);
+            return;
+        }
         k += d->key;
         return;
     }
