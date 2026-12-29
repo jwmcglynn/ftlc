@@ -6432,10 +6432,7 @@ Expr* Parser::assign_through_refs(Expr* l, Expr* r) {
     for (const Field& f : lt->sd->fields) refs |= f.ty->kind == TypeKind::Ref;
     if (!refs) return nullptr;
     SrcLoc loc = l->loc;
-    if (cxx() && obj_const(l) && any_of(lt->sd->fields, [](const Field& f) { return f.ty->kind != TypeKind::Ref; })) {
-        if (sfinae_fails()) return l;
-        fatal(loc, "no viable overloaded '=': the object of type '{}' is const", Types::display(lt));
-    }
+    bool const_pair = cxx() && obj_const(l);
     bool rv = !lvalue_like(r) || r->xvalue;
     if (rv && cxx())
         for (usize i = 0; i < lt->sd->fields.size() && rv; ++i) {
@@ -6453,14 +6450,23 @@ Expr* Parser::assign_through_refs(Expr* l, Expr* r) {
         const Field& sf = r->ty->sd->fields[i];
         Expr* d = member(deref(var_ref(pl, loc), loc), df.offset, df.ty);
         if (df.ty->kind == TypeKind::Ref) d = un(ExprKind::Deref, Types::pointee(df.ty), d);
-        if (cxx() && df.ty->kind == TypeKind::Ref && !df.ty->base->is_class() && ((ref_cv(df.ty) | df.ty->base->cv) & Type::cv_const)) {
+        bool is_ref = df.ty->kind == TypeKind::Ref;
+        Type* dt = is_ref ? df.ty->base : df.ty;
+        u8 cv = is_ref ? u8(ref_cv(df.ty) | dt->cv) : u8(dt->cv | (df.is_const || const_pair ? Type::cv_const : 0));
+        bool to_const = cxx() && (cv & Type::cv_const);
+        // A class such as a proxy can have an operator= for const objects: assign() looks for it.
+        if (to_const && dt->is_class() && !dt->is_owning() && !is_function_wrapper(dt) && !is_i128(dt) && !is_sf(dt) && !is_cplx(dt))
+            d->ty = Types::qual(dt, Type::cv_const);
+        else if (to_const) {
             if (sfinae_fails()) return l;
-            fatal(loc, "no viable overloaded '=': element %zu of '%s' is a reference to const", i, Types::display(lt).c_str());
+            fatal(loc, "no viable overloaded '=': element {} of '{}' is {}const", i, Types::display(lt),
+                  is_ref ? "a reference to " : "");
         }
         Expr* s = member(deref(var_ref(pr, loc), loc), sf);
         if (sf.ty->kind == TypeKind::Ref) s = un(ExprKind::Deref, Types::pointee(sf.ty), s);
         if (rv && (sf.ty->kind != TypeKind::Ref || sf.ty->rref)) s = as_xvalue(s);
-        seq = comma(seq, cast(assign(d, s), void_type));
+        Expr* inner = cxx() ? assign_through_refs(d, s) : nullptr;
+        seq = comma(seq, cast(inner ? inner : assign(d, s, to_const), void_type));
     }
     return comma(seq, deref(var_ref(pl, loc), loc));
 }
