@@ -2581,6 +2581,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool req_plain_ = false;
     bool in_concept_ = false;
     bool ics_list_probe_ = false;
+    int list_probe_depth_ = 0;
+    UnorderedMap<Pair<const Expr*, const StructDef*>, bool, PtrPairHash> list_probed_;    // in the outermost list_converts
     bool in_vtmpl_ = false;
 #if FTLC_CUDA
     u32 vtmpl_open_n_ = 0;
