@@ -83,7 +83,12 @@ void __ftl_huge(char* p, long n) {
   if (!__ftl_huge_off()) __builtin_syscall(__FTL_NR_madvise, (long)p, n, 14);
 }
 //@else
-void __ftl_huge(char* p, long n) { __builtin_syscall(__FTL_NR_madvise, (long)p, n, 14); }
+// Programs do not ask Linux for huge pages, as with other C libraries: on a busy machine the kernel then compacts memory
+// while the program waits, for seconds in total. The compiler sets this for itself.
+long __ftl_huge_pages;
+void __ftl_huge(char* p, long n) {
+  if (__ftl_huge_pages) __builtin_syscall(__FTL_NR_madvise, (long)p, n, 14);
+}
 //@end-cuda
 __thread char* __ftl_dirty_end;
 void __ftl_zero_dirty(char* p, long n) {

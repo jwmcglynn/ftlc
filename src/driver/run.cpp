@@ -321,6 +321,7 @@ inline int main(int argc, char** argv, int first, bool diff) {
             for (String& a : prog_args) av.push_back(a.data());
             av.push_back(nullptr);
             std::fflush(nullptr);
+            restore_huge_pages();
             execv(exe.c_str(), av.data());
             fatal("cannot run '{}': {}", exe, std::strerror(errno));
         }
