@@ -1,7 +1,7 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-//@section-cr mach/thread_act.h mach/thread_policy.h mach-o/dyld.h mach/mach_time.h sys/sysctl.h crt_externs.h mach/mach.h mach/mach_init.h mach/task.h mach/vm_map.h mach/semaphore.h mach/mach_error.h malloc/malloc.h os/lock.h sys/event.h libkern/OSCacheControl.h libproc.h CommonCrypto/CommonRandom.h CommonCrypto/CommonCryptoError.h mm_malloc.h
+//@section-cr mach/thread_act.h mach/thread_info.h mach/thread_policy.h mach-o/dyld.h mach/mach_time.h sys/sysctl.h crt_externs.h mach/mach.h mach/mach_init.h mach/task.h mach/vm_map.h mach/semaphore.h mach/mach_error.h malloc/malloc.h os/lock.h sys/event.h libkern/OSCacheControl.h libproc.h CommonCrypto/CommonRandom.h CommonCrypto/CommonCryptoError.h mm_malloc.h
 #if defined(__APPLE__)
 typedef int kern_return_t;
 typedef struct mach_timebase_info { unsigned numer, denom; } mach_timebase_info_data_t;
@@ -107,6 +107,16 @@ typedef natural_t thread_policy_flavor_t;
 typedef integer_t* thread_policy_t;
 kern_return_t __darwin_thread_policy_set(thread_t t, thread_policy_flavor_t what, thread_policy_t p, mach_msg_type_number_t n);
 kern_return_t thread_policy_set(thread_t t, thread_policy_flavor_t what, thread_policy_t p, mach_msg_type_number_t n) { return __darwin_thread_policy_set(t, what, p, n); }
+typedef struct thread_basic_info {
+  time_value_t user_time, system_time;
+  integer_t cpu_usage;
+  policy_t policy;
+  integer_t run_state, flags, suspend_count, sleep_time;
+} thread_basic_info_data_t, *thread_basic_info_t;
+typedef natural_t thread_flavor_t;
+typedef integer_t* thread_info_t;
+kern_return_t __darwin_thread_info(thread_t t, thread_flavor_t what, thread_info_t info, mach_msg_type_number_t* n);
+kern_return_t thread_info(thread_t t, thread_flavor_t what, thread_info_t info, mach_msg_type_number_t* n) { return __darwin_thread_info(t, what, info, n); }
 typedef struct _malloc_zone_t {
   void *reserved1, *reserved2;
   unsigned long (*size)(struct _malloc_zone_t* zone, const void* p);
