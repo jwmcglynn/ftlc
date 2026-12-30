@@ -15,8 +15,9 @@ that exists only as a binary. `<dlfcn.h>` has `dlopen`, `dlsym`, `dlclose`, `dle
 
 This is new and experimental. It has not been extensively tested across many machines.
 
-Without `-fdlopen` a Linux program stays static, `dlopen` returns null and `dlerror` says why. `-ldl` alone changes
-nothing. Give the flag when compiling or when linking; `-fno-dlopen` at the link turns it off. With it, `-pie` and
+Without `-fdlopen` a Linux program stays static, `dlopen` returns null and `dlerror` says why. `-ldl` at the
+link turns the flag on, unless `-static` or `-static-pie` is there too. Give the flag when compiling or when linking;
+`-fno-dlopen` at the link turns it off. With it, `-pie` and
 `-static` have no effect (the compiler warns): the program is a dynamic executable at a fixed address.
 
 ## What a call can pass
@@ -105,5 +106,5 @@ The library sees the system's C library, the program FTLC's. Each keeps its own 
 - C functions only: no C++ classes, and no exception crosses the border.
 - Libraries that expect symbols from the program (`-rdynamic`: a Lua C module in a program with Lua built in) do not
   load.
-- FTLC does not link shared libraries: `-lfoo` and `libfoo.so` on the command line still need the library's source,
+- FTLC links shared libraries [only on macOS](targets/a64-macos.md#shared-libraries-and-frameworks): elsewhere `-lfoo` and `libfoo.so` on the command line still need the library's source,
   and FTLC writes no shared libraries (`-shared`).

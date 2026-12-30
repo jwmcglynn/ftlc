@@ -24,8 +24,8 @@ ftlc -E main.c              # preprocess only
 ftlc -MD -MF dep.d main.c   # make dependencies (also -MMD -MT -MP)
 ```
 
-`-lm`, `-lpthread`, `-ldl`, `-lstdc++` need nothing; any other library: add its sources. `-ldl` alone does not
-make `dlopen` work on Linux: that takes `-fdlopen` ([shared-libraries.md](shared-libraries.md)). On macOS, programs can
+`-lm`, `-lpthread`, `-lstdc++` need nothing; any other library: add its sources. On Linux, `-ldl` turns on
+`-fdlopen`, which makes `dlopen` work ([shared-libraries.md](shared-libraries.md)). On macOS, programs can
 also link [shared libraries and frameworks](targets/a64-macos.md#shared-libraries-and-frameworks).
 
 An object file (`-c`) and an archive of them hold the source text, absolute paths and the `-D` definitions:
