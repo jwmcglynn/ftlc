@@ -192,7 +192,13 @@ typedef int memory_order;
 #endif
 
 __thread int errno;
+#if defined(__linux__)
+long __ftl_vdso_call(long id, long* ts, long fn);
+#endif
 __attribute__((noinline, cold, noreturn)) void __ftl_null_call(void) {
+#if defined(__linux__)
+  __ftl_vdso_call(0, 0, 0);  // jumps to 0: crash handlers know such a call by its program counter
+#endif
   *(volatile int*)0 = 0;
   __builtin_trap();
 }
