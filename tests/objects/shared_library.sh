@@ -5,6 +5,7 @@ set -e
 ftlc=$1
 [ "$(uname)" = Darwin ] || { echo "skipped: not macOS"; exit 0; }
 apple=$(cd "$(dirname "$0")/../.." && pwd)/apple
+tests=$(cd "$(dirname "$0")/../dlopen" && pwd)
 dir=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$dir"' EXIT
 cd "$dir"
@@ -724,4 +725,11 @@ int main() {
     return info.user_time.seconds == 0 && info.user_time.microseconds > 0 ? 0 : 2;
 }' > mach.cpp
 if [ -d "$apple" ]; then for o in -O0 -O3; do run "$ftlc" $o -isystem "$apple" mach.cpp -o mach && works ./mach; done; fi
+# Callbacks and function pointers of dlsym, alone and in a program whose function pointers are addresses
+for o in -O0 -O3; do
+    "$ftlc" $o "$tests/callbacks.cpp" -o callbacks
+    ./callbacks
+    "$ftlc" $o "$tests/callbacks.cpp" -lobjc -o callbacks
+    ./callbacks
+done
 echo pass

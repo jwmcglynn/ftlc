@@ -434,7 +434,7 @@ constexpr Pair<const char*, const char*> help_topics[] = {
      "-MD, -MMD\talso write make dependencies (.d), as gcc does\n"
      "-MF -MT -MQ -MP\tthe dependency file's name, targets, phony rules\n"
      "-l<name>, -L<dir>\tlink lib<name>.a, made by ftlc, from <dir>; -lm,\n"
-     "\t-lpthread, -ldl, -lstdc++ need nothing\n"
+     "\t-lpthread, -lstdc++ need nothing\n"
      "-Wl,<options>\tlinker options: -l, -L and, on Linux, -pie, -no-pie\n"
 #if defined(FTL_OS_MACOS)
      "lib<name>.dylib\tlink a shared library, by its path or by -L and -l; also\n"
@@ -568,7 +568,7 @@ String target_topic() {
                                        : "\tthe engine needs simd128 and (-O3) tail calls\n"));
     if (Ftl::target_has_glibc_bridge)
         t += "-fdlopen\tstart through glibc's loader, so that dlopen works\n"
-             "\t(experimental)\n";
+             "\t(experimental); -ldl turns it on\n";
     t += "-fsanitize=undefined\tcheck for undefined behavior while the program\n"
          "\truns (gcc's checks and names)\n"
          "-ftrapv\tsigned overflow ends the program\n"
@@ -1383,6 +1383,11 @@ Options parse_args(int argc, char** argv) {
         note_no_effect(pie_flag + " has no effect with -fdlopen: the program loads at a fixed address");
     if (o.link.glibc_bridge && !static_flag.empty())
         note_no_effect("-static has no effect with -fdlopen: the program is a dynamic executable that glibc's loader starts");
+    // As with other compilers, a program linked with -ldl can load shared libraries.
+    if (Ftl::target_has_glibc_bridge && !o.no_glibc_bridge && static_flag.empty() && pie_flag != "-static-pie" && !o.compile_only)
+        o.link.glibc_bridge |= any_of(o.libs, [](const Pair<usize, String>& l) {
+            return l.second == "dl" || l.second.starts_with(":libdl.so");
+        });
     if (!pic_option.empty() && !o.link.pie && !Ftl::target_os_macos)
         note_no_effect(pic_option + (Ftl::target_can_pie ? " only defines its macros: -pie makes a position-independent executable"
                                                          : " has no effect: FTLC's executables load at a fixed address"));
