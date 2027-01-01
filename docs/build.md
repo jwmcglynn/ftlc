@@ -26,7 +26,7 @@ build/stage2 $flags $memo -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage
 ```
 
 `build/stage2` is `ftlc-x64-linux`; its SHA-256 matches `checksums.txt`. Without an `ftlc`, build the first
-compiler with GCC 14 or later: `g++ -std=c++23 -O0 -w -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage0`
+compiler with GCC 14 or later, or with Clang 20 or later (Clang 18 crashes on it) and `clang++`: `g++ -std=c++23 -O0 -w -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage0`
 (and `mkembed`, `mkimage` with g++ the same way), then use `build/stage0` for stage 1.
 
 ## Other targets

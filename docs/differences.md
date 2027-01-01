@@ -65,6 +65,8 @@ does not support gives one error (the few noted below throw at run time instead)
   `long double` forms do not.
 - At `-O1` and above the default rounding mode is assumed, and constant operations are folded without raising
   their floating-point flags (`#pragma STDC FENV_ACCESS ON` is ignored).
+- `a * b + c` rounds twice on every target, as with `-ffp-contract=off`; GCC and Clang round once on arm64 by default.
+  `-ffp-contract` has no effect. `std::fma` rounds once.
 - `_Float16` and `__bf16` are experimental: computed in `float`, rounded when stored.
 - On arm64, macOS and WebAssembly `long double` has `double`'s precision. On Windows it is the 80-bit type of
   x86-64 Linux, in 16 bytes.
